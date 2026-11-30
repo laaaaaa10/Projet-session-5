@@ -4,15 +4,16 @@ Pas encore testé sur la carte : bras (drive_motor.c), ParkingHigh_Home / Store 
 
 ## Intégration (main.c)
 ```c
-DriveMotor_Init();
-ParkingHigh_Init(&hi2c1);   // une fois, après les MX_..._Init
-ParkingHigh_Process();      // dans while(1)
+ParkingHigh_Init(&hi2c1);   // une fois, après les MX_..._Init (bras, ClickBoard, capteurs)
+ParkingHigh_Process();      // dans while(1), vide pour l'instant
 ```
 Points d'entrée pour le CAN (bloquants, sauf IsBusy) : `ParkingHigh_Home()` (une fois avant le reste), `ParkingHigh_Store(case)`, `ParkingHigh_Retrieve(case)` (case 1 à 14), `ParkingHigh_IsBusy()`.
 
+Test sans CAN (main.c, USER CODE 3) : chaque appui sur le bouton bleu B1 fait Home, Store(1), 3 s, Retrieve(1). Changer le numéro de case dans les deux appels pour tester une autre case. À enlever quand le CAN est branché.
+
 ## Plateau et ascenseur (parking_high.c)
 - Les valeurs qui changent (pas, Hz, pauses, timeout) sont écrites directement dans les appels, pas dans le .h.
-- Plateau en demi-pas (MODE0 fermé sur le PCB-01) : 4000 pas = 1 tour = 8 secteurs de 45 degrés (7 emplacements + 1 secteur vide), donc 1 emplacement = 500 pas, à 400 Hz. pas = degrés x 4000 / 360.
+- Plateau en demi-pas (MODE0 fermé sur le PCB-01) : 1 emplacement = 52 pas (mesuré), 400 Hz. 8 secteurs par tour (7 emplacements + 1 secteur vide, supposé aussi de 52 pas). L'ascenseur est en pas complet : il s'arrête sur les capteurs, aucun nombre de pas à ajuster.
 - Le plateau tourne toujours en `STEPPER_HORAIRE`, en supposant que ce sens va de l'emplacement 1 vers 7, puis le secteur vide, puis 1.
 - `Stepper_Rotate(&stepper_rotation, sens, pas, Hz)` : bloquant, avec rampe d'accélération.
 - `go_to_floor(étage)` : monte ou descend (selon l'étage actuel) jusqu'au capteur de l'étage visé, 167 Hz, timeout 120 s. Étage inconnu (0) : descend. Si ça échoue, l'étage redevient inconnu et Store/Retrieve sont refusés jusqu'au prochain Home.

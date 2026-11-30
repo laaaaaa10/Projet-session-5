@@ -22,11 +22,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "clickboard_io_mux.h"
-#include "ir_detector.h"
-#include "stepper_motor.h"
-#include "drive_motor.h"
-#include "inductive_sensor.h"
 #include "parking_high.h"
 
 /* USER CODE END Includes */
@@ -116,7 +111,6 @@ int main(void)
   MX_TIM12_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
-  DriveMotor_Init();
   ParkingHigh_Init(&hi2c1);
   /* USER CODE END 2 */
 
@@ -128,10 +122,13 @@ int main(void)
     
 
     /* USER CODE BEGIN 3 */
-    Stepper_Rotate(&stepper_height, STEPPER_HORAIRE, 10000U, 400U);   /* 500 pas = 1 emplacement (demi-pas), Hz */
-    //DriveMotor_Move(DRIVEMOTOR_HORAIRE, 80U, 2000U);  // out, 80% duty, 2s
-    // HAL_Delay(1000U);
-    //DriveMotor_Move(DRIVEMOTOR_ANTIHORAIRE, 80U, 2000U);  
+    if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET)   /* test : bouton bleu */
+    {
+      ParkingHigh_Home();
+      ParkingHigh_Store(1U);
+      HAL_Delay(3000U);
+      ParkingHigh_Retrieve(1U);
+    }
 
   }
   /* USER CODE END 3 */

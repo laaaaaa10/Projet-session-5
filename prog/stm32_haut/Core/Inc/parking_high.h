@@ -18,7 +18,7 @@
 #define PARKING_SLOTS_PER_FLOOR     7U
 #define PARKING_SPACE_COUNT         ((PARKING_FLOOR_COUNT - 1U) * PARKING_SLOTS_PER_FLOOR)
 
-/* ClickBoard (I2C) + capteurs d'étage. */
+/* Bras DC, ClickBoard (I2C) et capteurs d'étage. Une fois, après les MX_..._Init. */
 HAL_StatusTypeDef ParkingHigh_Init(I2C_HandleTypeDef *hi2c);
 
 /* Dans while(1). Vide pour l'instant : le CAN s'y branchera. */

@@ -53,7 +53,7 @@ static void rotate_to_slot(uint8_t slot)
     }
     if (diff != 0)
     {
-        (void)Stepper_Rotate(&stepper_rotation, STEPPER_HORAIRE, (uint32_t)diff * 500U, 400U);   /* 500 pas = 1 emplacement (demi-pas), Hz */
+        (void)Stepper_Rotate(&stepper_rotation, STEPPER_HORAIRE, (uint32_t)diff * 52U, 400U);   /* 52 pas = 1 emplacement, Hz */
     }
     current_slot = slot;
 }
@@ -71,7 +71,7 @@ static uint8_t space_slot(uint8_t space)
 
 HAL_StatusTypeDef ParkingHigh_Init(I2C_HandleTypeDef *hi2c)
 {
-    if (ClickBoard_InitPWM(&clickboard, hi2c) != HAL_OK)
+    if ((DriveMotor_Init() != HAL_OK) || (ClickBoard_InitPWM(&clickboard, hi2c) != HAL_OK))
     {
         return HAL_ERROR;
     }
