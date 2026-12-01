@@ -42,7 +42,7 @@ from interface.src.views.ecran_depot import EcranDepot                       # n
 from interface.src.views.ecran_message import EcranMessage                   # noqa: E402
 from interface.src.views.ecran_recuperation import EcranRecuperation         # noqa: E402
 from modules.lecteur_nfc_rfid import lire_arguments                          # noqa: E402
-
+from interface.src.views.ecran_veille import EcranVeille                     # noqa: E402
 
 class EcranTactile(QMainWindow):
     """Fenêtre principale : contient les écrans et gère la navigation entre eux."""
@@ -58,6 +58,7 @@ class EcranTactile(QMainWindow):
         self.ecran_depot = EcranDepot()
         self.ecran_recuperation = EcranRecuperation()
         self.ecran_message = EcranMessage()
+        self.ecran_veille = EcranVeille()
 
         # Pages des autres tâches
         self.page_carte = PageCarte()                                      # T03
@@ -80,6 +81,7 @@ class EcranTactile(QMainWindow):
             "saisie_billet": self.cadre_saisie_billet,
             "recuperation": self.ecran_recuperation,
             "message": self.ecran_message,
+            "veille": self.ecran_veille,
         }
         self.pile = QStackedWidget()
         for ecran in self.ecrans.values():

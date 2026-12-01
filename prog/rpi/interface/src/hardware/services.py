@@ -58,6 +58,7 @@ class Services:
                                               raccordements.conditions_confirmation)
         self.billets = creer_gestion_billets(self.can)
         self.depot = creer_gestion_depot(self.can, self.modele, raccordements.facturation)
+        self.radar = RadarPresence(simulation=simulation)   # T01 : lu par le contrôleur
         self.pont_t02 = PontT02Qt(dossier_donnees, simulation=simulation,
             options_lecteur=options_lecteur, contexte_retrait={
                 "can": self.can, "stationnement": self.modele, "depot": self.depot})
@@ -76,6 +77,7 @@ class Services:
                 simulateur.demarrer()
         except Exception as erreur:
             self.erreur_can = str(erreur)
+            self.radar.demarrer()            # radar absent : signalé, la borne reste utilisable
         self.pont_t02.demarrer()
 
     def mettre_a_jour(self):
@@ -84,6 +86,7 @@ class Services:
 
     def arreter(self):
         """Libère le matériel. Le pont T02 doit déjà être arrêté (signal arrete)."""
+        self.radar.arreter()
         self.depot.arreter()
         self.can.arreter()
         for simulateur in self._simulateurs:
