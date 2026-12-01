@@ -24,7 +24,7 @@ Utilisation :
   depot.mettre_a_jour()                              # périodiquement (QTimer)
 
 Projet ESA - 243-557 - Automne 2026
-Auteur : Edwin (T11)
+
 """
 import threading
 import time

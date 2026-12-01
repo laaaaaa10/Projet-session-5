@@ -48,6 +48,7 @@ from interface.src.views.ecran_message import EcranMessage                   # n
 from interface.src.views.ecran_recuperation import EcranRecuperation         # noqa: E402
 from interface.src.views.styles import STYLE_APP, charger_polices, palette_sombre  # noqa: E402
 from modules.lecteur_nfc_rfid import lire_arguments                          # noqa: E402
+<<<<<<< HEAD
 
 JOURNAL = logging.getLogger(__name__)
 
@@ -63,6 +64,10 @@ PARCOURS = {
 ROLES_BOUTONS = {"Annuler": "annuler", "Choisir une place": "primaire", "Confirmer le dépôt": "primaire",
                  "J'ai reçu mon billet": "primaire", "OK": "primaire"}
 
+=======
+from interface.src.views.ecran_veille import EcranVeille
+from interface.src.views.voile_luminosite import VoileLuminosite                     # noqa: E402
+>>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
 class EcranTactile(QMainWindow):
     """Fenêtre principale : contient les écrans et gère la navigation entre eux."""
@@ -82,6 +87,7 @@ class EcranTactile(QMainWindow):
         self.ecran_depot = EcranDepot()
         self.ecran_recuperation = EcranRecuperation()
         self.ecran_message = EcranMessage()
+        self.ecran_veille = EcranVeille()
 
         # Pages des autres tâches
         self.page_carte = PageCarte()                                      # T03
@@ -108,11 +114,13 @@ class EcranTactile(QMainWindow):
             "saisie_billet": self.cadre_saisie_billet,
             "recuperation": self.ecran_recuperation,
             "message": self.ecran_message,
+            "veille": self.ecran_veille,
         }
         # Écran des usagers : aucune information technique (voir le terminal)
         self.pile = QStackedWidget()
         for ecran in self.ecrans.values():
             self.pile.addWidget(ecran)
+<<<<<<< HEAD
         self.entete = EnTete()
         self.progression = Progression()
         centre = QWidget()
@@ -124,9 +132,19 @@ class EcranTactile(QMainWindow):
         disposition.addWidget(self.progression)
         disposition.addWidget(self.pile, 1)
         self.setCentralWidget(centre)
+=======
+        self.setCentralWidget(self.pile)
+        self.voile = VoileLuminosite(self)       # T01 : luminosité logicielle (par-dessus tout)
+>>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
         self.evenements = EvenementsBorne()
         self.controleur = ControleurInterface(self, services, self.evenements)
+
+    def resizeEvent(self, evenement):
+        """Le voile de luminosité couvre toujours toute la fenêtre."""
+        super().resizeEvent(evenement)
+        self.voile.setGeometry(self.rect())
+        self.voile.raise_()
 
     def afficher_ecran(self, nom):
         """Affiche l'écran demandé (une clé de self.ecrans) et son étape."""

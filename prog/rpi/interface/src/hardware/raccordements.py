@@ -17,6 +17,21 @@ def creer_transaction(numero_place, id_uart):
     return None
 
 
+<<<<<<< HEAD
+=======
+def conditions_confirmation():
+    """TODO(T13) : système en service. Retourne (permis, raison).
+    Le véhicule devant la barrière (IR d'entrée) est déjà vérifié par T03 (modules/entree.py)."""
+    return True, ""
+
+
+def conditions_barriere():
+    """TODO(T13) : ouverture de la barrière permise (aucun arrêt, en service).
+    Retourne (permis, raison)."""
+    return True, ""
+
+
+>>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 def facturation(transaction_id, horodatage):
     """TODO(T04) : début de la facturation, appelé une seule fois par T11
     à la confirmation IR du dépôt."""

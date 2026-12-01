@@ -98,12 +98,20 @@ class GestionServiceT13:
                     self._memoriser(demande, "REFUSEE", "COMMANDE_EN_COURS")
                 else:
                     self.adaptateur.autoriser_nouvelles(False)
-                    if conditions.transaction == "CONFIRMEE":
+                    if conditions.transaction != "CONFIRMEE":
+                        self.adaptateur.annuler_non_confirmee()
+                        # T04 peut constater un débit achevé pendant l'annulation.
+                        # Relire avant de déclarer la borne hors service.
+                        conditions = self.adaptateur.conditions()
+                    if not conditions.defauts_leves:
+                        self.etat = "ARRET_VERROUILLE"
+                        self.adaptateur.arreter()
+                        self._memoriser(demande, "REFUSEE", "ETAT_NON_CONFIRME")
+                    elif conditions.transaction == "CONFIRMEE":
                         self.etat = "MISE_HORS_SERVICE"
                         self._attente = demande
                         self._memoriser(demande, "ACCEPTEE", "TRANSACTION_A_TERMINER")
                     else:
-                        self.adaptateur.annuler_non_confirmee()
                         self.etat = "HORS_SERVICE"
                         self._memoriser(demande, "ACCEPTEE", "MISE_HORS_SERVICE_DEMANDEE")
                         self._memoriser(demande, "TERMINEE", "HORS_SERVICE",
@@ -159,9 +167,13 @@ class GestionServiceT13:
                         self._memoriser(demande, "TERMINEE", "HORS_SERVICE")
                         self._attente = None
                 else:
-                    resultat = self.adaptateur.resultat_rearmement(demande["id_commande"])
                     obstacles = conditions.obstacles(intervention=True)
-                    if obstacles or resultat is False or self.horloge() >= self._echeance:
+                    expire = self.horloge() >= self._echeance
+                    # Le résultat peut acquitter les verrous locaux : ne pas le
+                    # consulter après l'échéance ou sans conditions valides.
+                    resultat = (None if obstacles or expire else
+                                self.adaptateur.resultat_rearmement(demande["id_commande"]))
+                    if obstacles or resultat is False or expire:
                         code = "REARMEMENT_NON_SUR" if obstacles else (
                             "REARMEMENT_REFUSE" if resultat is False else "REARMEMENT_SANS_REPONSE")
                         self.adaptateur.arreter()

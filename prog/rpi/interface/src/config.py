@@ -19,6 +19,7 @@ DELAI_INACTIVITE_S = 30       # retour à l'accueil si l'usager n'agit plus
 DELAI_MESSAGE_S = 8           # durée d'affichage d'un message de fin
 DELAI_REFUS_BILLET_S = 2.5    # message « transaction inconnue » avant une nouvelle saisie
 DELAI_OPERATION_S = 300       # sécurité : rangement / récupération sans fin annoncée
+DELAI_VEILLE_S = 30           # page noire après 30 s sans présence radar ni toucher
 
 # Période de mise à jour des modules (T11) et du suivi de l'opération
 PERIODE_SUIVI_MS = 100

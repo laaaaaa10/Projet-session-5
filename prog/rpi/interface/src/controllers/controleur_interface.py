@@ -20,18 +20,23 @@ Les erreurs techniques vont dans le journal (terminal), jamais à l'écran.
 
 import logging
 
-from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtWidgets import QApplication
 
 from interface.src.config import (DELAI_INACTIVITE_S, DELAI_MESSAGE_S, DELAI_OPERATION_S,
-                                  DELAI_REFUS_BILLET_S, PERIODE_SUIVI_MS)
+                                  DELAI_REFUS_BILLET_S, DELAI_VEILLE_S, PERIODE_SUIVI_MS)
+from interface.src.controllers.gestion_veille import GestionVeille
 from interface.src.hardware.evenements import ETAT_EN_COURS, ETAT_ERREUR, ETAT_TERMINE
 from interface.src.models.session import OPERATION_DEPOT, OPERATION_RETRAIT, Session
 from modeles.comptes import StatutOperation
 from modules.depot import EtapeDepot
+<<<<<<< HEAD
 from modules.stationnement import PLACES_PAR_ETAGE
 
 JOURNAL = logging.getLogger(__name__)
+=======
+from modules.entree import EtapeEntree
+>>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
 RAISONS_REFUS = {
     StatutOperation.COMPTE_INCONNU: "Cette carte n’est pas reconnue.",
@@ -71,6 +76,11 @@ class ControleurInterface(QObject):
         self.minuterie_message = self._creer_minuterie(DELAI_MESSAGE_S, self.retour_accueil)
         self.minuterie_refus = self._creer_minuterie(DELAI_REFUS_BILLET_S, self._nouvelle_saisie)
         self.minuterie_operation = self._creer_minuterie(DELAI_OPERATION_S, self._operation_trop_longue)
+
+        
+        # Veille et radar (T01) : page noire après 30 s sans présence ni toucher
+        self.veille = GestionVeille(DELAI_VEILLE_S)
+        self.presence_radar = None                  # dernière présence transmise à l'écran
 
         # Mise à jour des modules et suivi du rangement (T11)
         self.minuterie_suivi = QTimer(self)
@@ -112,9 +122,13 @@ class ControleurInterface(QObject):
         e.sig_etat_operation.connect(self.etat_operation)
         e.sig_etat_service.connect(self.etat_service)
         e.sig_presence_usager.connect(self.presence_usager)
+<<<<<<< HEAD
         e.sig_luminosite.connect(self.luminosite_changee)
         e.sig_vehicule_entree.connect(self.vehicule_entree)
         services.luminosite.rappel = e.luminosite
+=======
+        e.billet_confirme.connect(services.entree.billet_confirme)   # T03 : barrière, puis T11
+>>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
         QApplication.instance().installEventFilter(self)
         self.retour_accueil()
@@ -302,7 +316,11 @@ class ControleurInterface(QObject):
     def _suivre(self):
         """Met à jour les modules et suit le rangement de la transaction en cours (T11)."""
         self.services.mettre_a_jour()
+        self._suivre_radar_et_veille()
+        self._suivre_luminosite()
         s = self.session
+        if self._suivre_entree():
+            return                                  # barrière ouverte ou entrée refusée
         depot = self.services.depot
         if (s.operation != OPERATION_DEPOT or not s.en_cours
                 or depot.transaction_id != s.transaction_id):
@@ -315,7 +333,24 @@ class ControleurInterface(QObject):
         else:
             self.etat_operation(ETAT_EN_COURS, TEXTES_RANGEMENT.get(depot.etape, "Veuillez patienter…"))
 
+    def _suivre_entree(self):
+        """T03 : entre le billet confirmé et le démarrage de T11. True = traité ici."""
+        s = self.session
+        entree = self.services.entree
+        if (s.operation != OPERATION_DEPOT or not s.en_cours
+                or entree.transaction_id != s.transaction_id):
+            return False
+        if entree.etape == EtapeEntree.BARRIERE_OUVERTE:
+            self.etat_operation(ETAT_EN_COURS, "Barrière ouverte.\nPoussez le véhicule sur la rampe.")
+            return True
+        if entree.etape == EtapeEntree.REFUSEE:
+            self.etat_operation(ETAT_ERREUR, f"Entrée impossible : {entree.derniere_raison}.\n"
+                                             "Contactez le personnel.")
+            return True
+        return False
+
     def _operation_trop_longue(self):
+        self.services.entree.annuler()              # barrière encore ouverte : refermée
         self._afficher_message("Opération non terminée",
                                "L’opération prend plus de temps que prévu. Contactez le personnel au besoin.", "info")
 
@@ -343,6 +378,7 @@ class ControleurInterface(QObject):
         self._rafraichir_disponibilite()
 
     def presence_usager(self, present):
+        self._appliquer_veille(self.veille.changer_presence(present))
         if self.session.operation is None:
             if self.disponible:
                 self.f.ecran_accueil.afficher_presence(present)
@@ -366,11 +402,72 @@ class ControleurInterface(QObject):
         else:
             self.f.ecran_accueil.afficher_hors_service()
 
+        # --- Veille et radar (T01) -----------------------------------------------
+
+    @property
+    def transaction_active(self):
+        """Écran à garder allumé : une opération est en cours à l'écran, ou T11
+        range encore un véhicule (interface T01 v1.1, §4.3)."""
+        return self.session.operation is not None or self.services.depot.occupe
+
+    def _suivre_radar_et_veille(self):
+        """Lit la dernière présence du radar (valeur en mémoire : rien de bloquant
+        dans le fil graphique) et met la veille à jour."""
+        radar = self.services.radar
+        present = radar.est_disponible() and radar.lire_presence()   # indisponible : « absent »
+        if present != self.presence_radar:
+            self.presence_radar = present
+            self.evenements.presence_usager(present)    # même chemin que le crochet radar
+        self.veille.transaction_active = self.transaction_active
+        self._appliquer_veille(self.veille.mettre_a_jour())
+
+    def _appliquer_veille(self, change):
+        """Affiche la page noire ou revient à l'accueil quand l'état de veille change."""
+        if not change:
+            return
+        if self.veille.en_veille:
+            self.f.afficher_ecran("veille")
+        else:
+            self.retour_accueil()
+
+    # --- Luminosité (T01) ----------------------------------------------------
+
+    def _suivre_luminosite(self):
+        """Applique la consigne de luminosité : rétroéclairage si le pilote de
+        l'écran le permet, sinon voile noir logiciel sur toutes les pages."""
+        if self.services.retro_eclairage.disponible:
+            return                                  # déjà appliquée par GestionLuminosite
+        self.f.voile.definir(self.services.luminosite.obtenir_luminosite_ecran())
+
+    def _simuler_lumiere(self, ecart):
+        """Simulation : F3 / F4 = moins / plus de lumière ambiante au STM32 simulé."""
+        simulateur = self.services.simulateur_borne
+        if simulateur is not None:
+            simulateur.changer_luminosite(max(0, min(4095, simulateur.adc_luminosite + ecart)))
+
     # --- Interne -------------------------------------------------------------
 
     def eventFilter(self, objet, evenement):
-        if evenement.type() in EVENEMENTS_ACTIVITE and self.minuterie_inactivite.isActive():
-            self.minuterie_inactivite.start()
+        if evenement.type() in EVENEMENTS_ACTIVITE:
+            if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
+                    and evenement.key() == Qt.Key.Key_F2):
+                radar = self.services.radar             # simulation : F2 = présence radar
+                radar.simuler_presence(not radar.lire_presence())
+                return True
+            if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
+                    and evenement.key() in (Qt.Key.Key_F3, Qt.Key.Key_F4)):
+                self._simuler_lumiere(-500 if evenement.key() == Qt.Key.Key_F3 else 500)
+                return True
+            if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
+                    and evenement.key() == Qt.Key.Key_F5):
+                entree = self.services.entree           # simulation : F5 = véhicule devant la barrière
+                entree.simuler_ir(not entree.vehicule_devant)
+                return True
+            if self.veille.signaler_activite():
+                self._appliquer_veille(True)
+                return True                             # le toucher réveille seulement
+            if self.minuterie_inactivite.isActive():
+                self.minuterie_inactivite.start()
         return False
 
     def _nouvelle_saisie(self):
