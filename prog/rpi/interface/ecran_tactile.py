@@ -42,7 +42,8 @@ from interface.src.views.ecran_depot import EcranDepot                       # n
 from interface.src.views.ecran_message import EcranMessage                   # noqa: E402
 from interface.src.views.ecran_recuperation import EcranRecuperation         # noqa: E402
 from modules.lecteur_nfc_rfid import lire_arguments                          # noqa: E402
-from interface.src.views.ecran_veille import EcranVeille                     # noqa: E402
+from interface.src.views.ecran_veille import EcranVeille
+from interface.src.views.voile_luminosite import VoileLuminosite                     # noqa: E402
 
 class EcranTactile(QMainWindow):
     """Fenêtre principale : contient les écrans et gère la navigation entre eux."""
@@ -87,9 +88,16 @@ class EcranTactile(QMainWindow):
         for ecran in self.ecrans.values():
             self.pile.addWidget(ecran)
         self.setCentralWidget(self.pile)
+        self.voile = VoileLuminosite(self)       # T01 : luminosité logicielle (par-dessus tout)
 
         self.evenements = EvenementsBorne()
         self.controleur = ControleurInterface(self, services, self.evenements)
+
+    def resizeEvent(self, evenement):
+        """Le voile de luminosité couvre toujours toute la fenêtre."""
+        super().resizeEvent(evenement)
+        self.voile.setGeometry(self.rect())
+        self.voile.raise_()
 
     def afficher_ecran(self, nom):
         """Affiche l'écran demandé (une clé de self.ecrans)."""

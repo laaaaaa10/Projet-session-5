@@ -24,6 +24,7 @@ from interface.qt.pont_t02 import PontT02Qt
 from interface.src.hardware import raccordements
 from modules.billets import creer_gestion_billets
 from modules.depot import creer_gestion_depot
+from modules.luminosite import RetroEclairage, creer_gestion_luminosite, demander_synchro
 from modules.radar_presence import RadarPresence
 from modules.reservation import GestionReservation
 from modules.stationnement import NB_PLACES, ModeleStationnement, Presence
@@ -60,6 +61,9 @@ class Services:
         self.billets = creer_gestion_billets(self.can)
         self.depot = creer_gestion_depot(self.can, self.modele, raccordements.facturation)
         self.radar = RadarPresence(simulation=simulation)   # T01 : lu par le contrôleur
+        self.retro_eclairage = RetroEclairage()   # T01 : réglable seulement si le pilote le permet
+        self.luminosite = creer_gestion_luminosite(   # T01 : mesures 0x320 du STM32 Borne
+            self.can, appliquer=self.retro_eclairage.appliquer)
         self.pont_t02 = PontT02Qt(dossier_donnees, simulation=simulation,
             options_lecteur=options_lecteur, contexte_retrait={
                 "can": self.can, "stationnement": self.modele, "depot": self.depot})
@@ -78,12 +82,20 @@ class Services:
                 simulateur.demarrer()
         except Exception as erreur:
             self.erreur_can = str(erreur)
-            self.radar.demarrer()            # radar absent : signalé, la borne reste utilisable
+        if not self.erreur_can:
+            demander_synchro(self.can)       # T01 : le STM32 Borne renvoie sa luminosité
+        self.radar.demarrer()                # radar absent : signalé, la borne reste utilisable
         self.pont_t02.demarrer()
 
+    @property
+    def simulateur_borne(self):
+        """STM32 Borne simulé (--simulation), pour changer la lumière ambiante."""
+        return self._simulateurs[0] if self._simulateurs else None
+
     def mettre_a_jour(self):
-        """Délais de T11 : à appeler périodiquement."""
+        """Délais de T11 et fondu de luminosité (T01) : à appeler périodiquement."""
         self.depot.mettre_a_jour()
+        self.luminosite.mettre_a_jour()
 
     def arreter(self):
         """Libère le matériel. Le pont T02 doit déjà être arrêté (signal arrete)."""

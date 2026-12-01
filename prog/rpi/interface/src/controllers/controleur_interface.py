@@ -359,6 +359,7 @@ class ControleurInterface(QObject):
         """Met à jour les modules et suit le rangement de la transaction en cours (T11)."""
         self.services.mettre_a_jour()
         self._suivre_radar_et_veille()
+        self._suivre_luminosite()
         s = self.session
         depot = self.services.depot
         if (s.operation != OPERATION_DEPOT or not s.en_cours
@@ -448,6 +449,21 @@ class ControleurInterface(QObject):
         else:
             self.retour_accueil()
 
+    # --- Luminosité (T01) ----------------------------------------------------
+
+    def _suivre_luminosite(self):
+        """Applique la consigne de luminosité : rétroéclairage si le pilote de
+        l'écran le permet, sinon voile noir logiciel sur toutes les pages."""
+        if self.services.retro_eclairage.disponible:
+            return                                  # déjà appliquée par GestionLuminosite
+        self.f.voile.definir(self.services.luminosite.obtenir_luminosite_ecran())
+
+    def _simuler_lumiere(self, ecart):
+        """Simulation : F3 / F4 = moins / plus de lumière ambiante au STM32 simulé."""
+        simulateur = self.services.simulateur_borne
+        if simulateur is not None:
+            simulateur.changer_luminosite(max(0, min(4095, simulateur.adc_luminosite + ecart)))
+
     # --- Interne -------------------------------------------------------------
 
     def eventFilter(self, objet, evenement):
@@ -456,6 +472,10 @@ class ControleurInterface(QObject):
                     and evenement.key() == Qt.Key.Key_F2):
                 radar = self.services.radar             # simulation : F2 = présence radar
                 radar.simuler_presence(not radar.lire_presence())
+                return True
+            if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
+                    and evenement.key() in (Qt.Key.Key_F3, Qt.Key.Key_F4)):
+                self._simuler_lumiere(-500 if evenement.key() == Qt.Key.Key_F3 else 500)
                 return True
             if self.veille.signaler_activite():
                 self._appliquer_veille(True)
