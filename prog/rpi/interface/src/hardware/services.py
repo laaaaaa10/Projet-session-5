@@ -24,6 +24,7 @@ from interface.qt.pont_t02 import PontT02Qt
 from interface.src.hardware import raccordements
 from modules.billets import creer_gestion_billets
 from modules.depot import creer_gestion_depot
+from modules.radar_presence import RadarPresence
 from modules.reservation import GestionReservation
 from modules.stationnement import NB_PLACES, ModeleStationnement, Presence
 from stockage.comptes_csv import DOSSIER_ACTIF
