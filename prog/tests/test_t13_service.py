@@ -145,7 +145,9 @@ class TestsServiceT13(unittest.TestCase):
                 self.adaptateur.injecter("intervention")
                 self.adaptateur.injecter("rearmement-" + mode)
                 self.commander("REINITIALISER")
-                self.temps += 6
+                # Le refus est observé AVANT l'échéance ; un résultat lu après
+                # cinq secondes ne doit plus pouvoir acquitter les verrous.
+                self.temps += 1 if mode == "refuse" else 6
                 resultat = self.service.actualiser()[-1]
                 self.assertEqual(resultat["code"], code)
                 self.assertEqual(resultat["phase"], "REFUSEE")
