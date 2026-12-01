@@ -29,7 +29,7 @@ BUS_I2C = 1
 ADRESSE_DEFAUT = 0x2A
 REG_RESULTAT = 0x10               # bit 0 : 1 = présence détectée
 PERIODE_S = 0.1                   # interrogation toutes les 100 ms
-ERREURS_AVANT_INDISPONIBLE = 3    # 3 lectures ratées de suite → indisponible
+ERREURS_AVANT_INDISPONIBLE = 10   # 3 lectures ratées de suite → indisponible
 PERIODE_REESSAI_S = 1.0           # nouvel essai d'ouverture du bus toutes les 1 s
 
 
