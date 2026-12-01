@@ -10,13 +10,37 @@ modifier T06, T07, T12, le transport CAN ou l'application principale.
 | --- | --- |
 | Développé | Guide interactif de 14 places, relevé des indices IR et rapport JSON. |
 | Testé en simulation | 27 tests Python, transport CAN et horloge simulés, dont un parcours console complet. Aucun firmware C ni pilote matériel exécuté par ces tests. |
-| Testé sur matériel | Ce nouveau guide reste à essayer sur le Pi. Le précédent banc a observé des cycles présence/absence sur les places CAN 1, 2, 7 et 9 ; cela ne valide pas les 14 correspondances. |
+| Testé sur matériel | Le 1er décembre 2026, l'opérateur rapporte 14/14 correspondances conformes sur le montage d'essai, par cycles IR et confirmations visuelles. Voir le compte rendu ci-dessous. |
 | Raccordé à l'application principale | Non. Aucun modèle de stationnement, paiement ni mouvement modifié. |
 
 T06 fournit la présence physique ; T07 exécute les consignes DEL. Les couleurs
 ci-dessous sont celles du banc uniquement. Elles ne constituent pas la politique
 de signalisation de l'application : une place logique occupée par T12 ne se
 libère pas au premier changement IR.
+
+## Essai matériel rapporté le 1er décembre 2026
+
+Source : bilan du guide copié par l'opérateur après exécution sur le Raspberry Pi.
+Version livrée du guide : `1f9cbb400f94affda8339cd63b0ece46b056646c`.
+Le terminal annonce le rapport local
+`/home/etudiant/esa-essais/ir-del-guide-20261201-125421-67adfc6b.json` ;
+ce fichier JSON n'a pas été importé ni relu pour ce compte rendu.
+
+- Les 14 places CAN ont un résultat final `CONFORME` ; aucune place restante.
+- Chaque DEL CAN 1 à 14 correspond à l'indice IR 0 à 13 respectivement.
+- Le bilan du guide confirme un cycle présence/absence stable et les
+  confirmations visuelles de l'opérateur pour chaque place.
+- Tous les repères physiques sont « non renseigné » : les emplacements
+  géométriques (étage, angle, position mécanique) ne sont pas cartographiés ici.
+
+Résultat terminal : « 14/14 correspondances attendues confirmées par cycle IR
+et déclaration visuelle. »
+
+Cela valide le parcours IR/DEL des places sur le montage testé. Cela ne valide
+ni le détecteur de rampe, ni les mouvements T08/T09/T10, ni le paiement T04,
+ni une séquence T12 complète, ni la signalisation dans l'application principale.
+La version du firmware flashé n'est pas identifiée dans le bilan fourni.
+Le résultat concerne le montage utilisé pendant cet essai.
 
 ## Préparation sur le Raspberry Pi
 
