@@ -19,7 +19,13 @@ def creer_transaction(numero_place, id_uart):
 
 
 def conditions_confirmation():
-    """TODO(T06/T13) : véhicule devant la barrière (IR d'entrée) et système en service.
+    """TODO(T13) : système en service. Retourne (permis, raison).
+    Le véhicule devant la barrière (IR d'entrée) est déjà vérifié par T03 (modules/entree.py)."""
+    return True, ""
+
+
+def conditions_barriere():
+    """TODO(T13) : ouverture de la barrière permise (aucun arrêt, en service).
     Retourne (permis, raison)."""
     return True, ""
 

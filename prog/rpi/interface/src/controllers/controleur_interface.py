@@ -27,6 +27,7 @@ from interface.src.hardware.evenements import ETAT_EN_COURS, ETAT_ERREUR, ETAT_T
 from interface.src.models.session import OPERATION_DEPOT, OPERATION_RETRAIT, Session
 from modeles.comptes import StatutOperation
 from modules.depot import EtapeDepot
+from modules.entree import EtapeEntree
 
 RAISONS_REFUS = {
     StatutOperation.COMPTE_INCONNU: "Carte inconnue.",
@@ -106,6 +107,7 @@ class ControleurInterface(QObject):
         e.sig_etat_operation.connect(self.etat_operation)
         e.sig_etat_service.connect(self.etat_service)
         e.sig_presence_usager.connect(self.presence_usager)
+        e.billet_confirme.connect(services.entree.billet_confirme)   # T03 : barrière, puis T11
 
         QApplication.instance().installEventFilter(self)
         self.retour_accueil()
@@ -361,6 +363,8 @@ class ControleurInterface(QObject):
         self._suivre_radar_et_veille()
         self._suivre_luminosite()
         s = self.session
+        if self._suivre_entree():
+            return                                  # barrière ouverte ou entrée refusée
         depot = self.services.depot
         if (s.operation != OPERATION_DEPOT or not s.en_cours
                 or depot.transaction_id != s.transaction_id):
@@ -372,7 +376,24 @@ class ControleurInterface(QObject):
         else:
             self.etat_operation(ETAT_EN_COURS, f"Rangement en cours…\n{depot.obtenir_etat()}")
 
+    def _suivre_entree(self):
+        """T03 : entre le billet confirmé et le démarrage de T11. True = traité ici."""
+        s = self.session
+        entree = self.services.entree
+        if (s.operation != OPERATION_DEPOT or not s.en_cours
+                or entree.transaction_id != s.transaction_id):
+            return False
+        if entree.etape == EtapeEntree.BARRIERE_OUVERTE:
+            self.etat_operation(ETAT_EN_COURS, "Barrière ouverte.\nPoussez le véhicule sur la rampe.")
+            return True
+        if entree.etape == EtapeEntree.REFUSEE:
+            self.etat_operation(ETAT_ERREUR, f"Entrée impossible : {entree.derniere_raison}.\n"
+                                             "Contactez le personnel.")
+            return True
+        return False
+
     def _operation_trop_longue(self):
+        self.services.entree.annuler()              # barrière encore ouverte : refermée
         self._afficher_message("Opération non terminée",
                                "L'opération n'est pas terminée.\nContactez le personnel au besoin.")
 
@@ -476,6 +497,11 @@ class ControleurInterface(QObject):
             if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
                     and evenement.key() in (Qt.Key.Key_F3, Qt.Key.Key_F4)):
                 self._simuler_lumiere(-500 if evenement.key() == Qt.Key.Key_F3 else 500)
+                return True
+            if (self.services.simulation and evenement.type() == QEvent.Type.KeyPress
+                    and evenement.key() == Qt.Key.Key_F5):
+                entree = self.services.entree           # simulation : F5 = véhicule devant la barrière
+                entree.simuler_ir(not entree.vehicule_devant)
                 return True
             if self.veille.signaler_activite():
                 self._appliquer_veille(True)
