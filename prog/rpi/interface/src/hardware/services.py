@@ -1,14 +1,20 @@
 """
 services.py
 
-T01 - Objets partagés de la borne, créés une seule fois pour toute l'application :
+T01 - Objets partagés de la borne, créés une seule fois pour tout le Pi :
 
-  can          ServiceCAN unique (can0, ou bus virtuel avec --simulation)
+  can          ServiceCAN unique (can0)
   modele       ModeleStationnement des 14 places
-  pont_t02     PontT02Qt : lecteur RFID et comptes (T02)
+  pont_t02     PontT02Qt : lecteur RFID et comptes (T02) ; T13 (MQTT) y est
+               branché par application/integration_t13.py (ESA_T13_ACTIVER=1)
   reservation  GestionReservation (T03)
+  barriere     CommandeBarriere (T03, PCA9685 du Pi), None si absente
   billets      GestionBillets (T05, CAN)
   depot        GestionDepot (T11, CAN)
+  luminosite   GestionLuminosite (CAN 0x320 -> éclairage 0x130)
+
+Les conditions de confirmation et de barrière sont celles de
+essais/essai_depot.py (T03, Edwin).
 
 Ajouter un module CAN (T06, T12...) : le créer ici avec self.can, comme T05
 et T11. Aucun module n'ouvre son propre bus.
@@ -17,80 +23,80 @@ et T11. Aucun module n'ouvre son propre bus.
       Author: Javier Bolduc
 """
 
-from tempfile import TemporaryDirectory
-
 from communications.can_bus import ServiceCAN
 from interface.qt.pont_t02 import PontT02Qt
 from interface.src.hardware import raccordements
+from modules.barriere import CommandeBarriere
 from modules.billets import creer_gestion_billets
 from modules.depot import creer_gestion_depot
+from modules.luminosite import GestionLuminosite
 from modules.reservation import GestionReservation
-from modules.stationnement import NB_PLACES, ModeleStationnement, Presence
+from modules.stationnement import ModeleStationnement
 from stockage.comptes_csv import DOSSIER_ACTIF
-
-CANAL_SIMULATION = "esa"
 
 
 class Services:
 
-    def __init__(self, simulation=False, options_lecteur=None, dossier_donnees=DOSSIER_ACTIF):
-        """simulation : bus CAN virtuel, STM32 simulés, lecteur RFID simulé et
-        copie temporaire des comptes (essais sur PC, aucun matériel)."""
-        self.simulation = simulation
+    def __init__(self, options_lecteur=None, can=None, dossier_donnees=DOSSIER_ACTIF, lecteur_simule=False,
+                 fabrique_lecteur=None):
         self.cartes = {}                 # session T03 -> carte acceptée (pour T04)
         self.erreur_can = ""             # raison si le bus n'a pas pu être ouvert
-        self._simulateurs = []
-        self._donnees_temp = None
+        self.erreur_barriere = ""
+        self.vehicule_devant_barriere = False    # IR d'entrée (T06)
+        self.hors_service = False                # T13
 
-        if simulation:
-            self._donnees_temp = TemporaryDirectory(prefix="esa-t01-")
-            dossier_donnees = self._donnees_temp.name
-            self.can = ServiceCAN(interface="virtual", channel=CANAL_SIMULATION)
-        else:
-            self.can = ServiceCAN()
-
+        self.can = can if can is not None else ServiceCAN()
         self.modele = ModeleStationnement()
-        if simulation:                   # T06 simulé : aucune voiture dans les places
-            for numero in range(1, NB_PLACES + 1):
-                self.modele.changer_presence(numero, Presence.ABSENT)
-
+        self.pont_t02 = PontT02Qt(dossier_donnees, simulation=lecteur_simule,
+                                  options_lecteur=options_lecteur, fabrique_lecteur=fabrique_lecteur)
         self.reservation = GestionReservation(self.modele, self._creer_transaction,
-                                              raccordements.conditions_confirmation)
+                                              self._conditions_confirmation)
+        try:
+            self.barriere = CommandeBarriere(verifier_securite=self._conditions_barriere)
+        except Exception as erreur:
+            self.barriere = None
+            self.erreur_barriere = str(erreur)
         self.billets = creer_gestion_billets(self.can)
-        self.depot = creer_gestion_depot(self.can, self.modele, raccordements.facturation)
-        self.pont_t02 = PontT02Qt(dossier_donnees, simulation=simulation,
-            options_lecteur=options_lecteur, contexte_retrait={
-                "can": self.can, "stationnement": self.modele, "depot": self.depot})
+        self.depot = creer_gestion_depot(self.can, self.modele, self._facturation)
+        self.luminosite = GestionLuminosite(self.can)
 
     def demarrer(self):
-        """Ouvre le bus CAN puis le lecteur RFID. Sans bus, la borne reste utilisable
-        (le billet affiche « impression impossible »)."""
-        if self.simulation:
-            from exemples.simulateur_ascenseur import SimulateurAscenseur
-            from exemples.simulateur_stm32_borne import SimulateurStm32Borne
-            self._simulateurs = [SimulateurStm32Borne(channel=CANAL_SIMULATION),
-                                 SimulateurAscenseur(channel=CANAL_SIMULATION)]
+        """Ferme la barrière, ouvre le bus CAN puis le lecteur RFID. Sans bus, la
+        borne reste utilisable (le billet affiche « impression impossible »)."""
+        if self.barriere is not None:
+            self.barriere.fermer()
         try:
             self.can.demarrer()
-            for simulateur in self._simulateurs:
-                simulateur.demarrer()
         except Exception as erreur:
             self.erreur_can = str(erreur)
         self.pont_t02.demarrer()
 
     def mettre_a_jour(self):
-        """Délais de T11 : à appeler périodiquement."""
+        """Délais de T11 et état estimé de la barrière : à appeler périodiquement."""
         self.depot.mettre_a_jour()
+        if self.barriere is not None:
+            self.barriere.mettre_a_jour()
 
     def arreter(self):
         """Libère le matériel. Le pont T02 doit déjà être arrêté (signal arrete)."""
         self.depot.arreter()
+        if self.barriere is not None:
+            self.barriere.liberer()
         self.can.arreter()
-        for simulateur in self._simulateurs:
-            simulateur.arreter()
-        if self._donnees_temp is not None:
-            self._donnees_temp.cleanup()
 
+    # T03 donne la session ; T04 reçoit la carte acceptée pour cette session
     def _creer_transaction(self, numero_place, id_session):
-        # T03 donne la session ; T04 reçoit la carte acceptée pour cette session
         return raccordements.creer_transaction(numero_place, self.cartes.get(id_session))
+
+    def _conditions_confirmation(self):
+        if self.hors_service:
+            return False, "système hors service"
+        if not self.vehicule_devant_barriere:
+            return False, "aucun véhicule détecté devant la barrière"
+        return True, ""
+
+    def _conditions_barriere(self):
+        return (False, "arrêt / hors service") if self.hors_service else (True, "")
+
+    def _facturation(self, transaction_id, horodatage):
+        raccordements.facturation(transaction_id, horodatage)

@@ -2,7 +2,7 @@
 evenements.py
 
 T01 - Crochets pour les tâches qui n'ont pas encore de module ou de page
-(T04 au retrait, T12, T13, radar) et signaux vers les autres tâches.
+(T04 au retrait, T06 IR d'entrée, T12, T13, radar) et signaux vers les autres tâches.
 
 Entrées : les modules appellent les crochets depuis n'importe quel thread
 (réception du ServiceCAN, lecteur, MQTT) ; le signal Qt ramène l'appel dans
@@ -33,11 +33,13 @@ class EvenementsBorne(QObject):
     sig_etat_operation = pyqtSignal(str, str)
     sig_etat_service = pyqtSignal(bool, str)
     sig_presence_usager = pyqtSignal(bool)
+    sig_luminosite = pyqtSignal(str)
+    sig_vehicule_entree = pyqtSignal(bool)
 
     # --- Signaux de sortie (écran -> autres tâches) --------------------------
     billet_confirme = pyqtSignal(int, int)    # (transaction, place 1-14) -> T03 : barrière, puis T11
-    retrait_demande = pyqtSignal(int)         # ancien crochet ; T01 utilise désormais PontT02Qt/T12
-    operation_annulee = pyqtSignal()          # dépôt ; annulation retrait via PontT02Qt/T12
+    retrait_demande = pyqtSignal(int)         # numéro du billet -> T04 : vérifier, puis paiement T02
+    operation_annulee = pyqtSignal()          # l'usager a annulé ou le délai est dépassé
 
     # --- Crochets d'entrée ---------------------------------------------------
 
@@ -58,3 +60,11 @@ class EvenementsBorne(QObject):
     def presence_usager(self, present):
         """Radar : un usager est présent ou non devant la borne."""
         self.sig_presence_usager.emit(bool(present))
+
+    def vehicule_entree(self, present):
+        """T06 : IR d'entrée (CAN 0x310 / 0x311), véhicule devant la barrière ou non."""
+        self.sig_vehicule_entree.emit(bool(present))
+
+    def luminosite(self, texte):
+        """Luminosité : obscurité, ambiante ou intense (rappel de GestionLuminosite)."""
+        self.sig_luminosite.emit(str(texte))

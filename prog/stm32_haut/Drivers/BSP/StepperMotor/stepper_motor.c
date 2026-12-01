@@ -19,7 +19,7 @@ extern TIM_HandleTypeDef htim12;
 #define STEPPER_RAMP_MS   800U
 
 /* Jeu de broches de chaque moteur (STEP / DIR) :
- *   0 = PB14 / PC8 (en panne)    1 = PB0 / PC4    2 = PA2 / PB5        (détails dans le README) */
+ *   0 = PB14 / PC8 (en panne)    1 = PB0 / PC4    2 = PA2 / PB7        (détails dans le README) */
 #define STEPPER_ROTATION_PINS   2
 #define STEPPER_HEIGHT_PINS     1
 
@@ -35,7 +35,7 @@ extern TIM_HandleTypeDef htim12;
 #define SET2_STEP_PORT   GPIOA
 #define SET2_STEP_PIN    GPIO_PIN_2
 #define SET2_DIR_PORT    GPIOB
-#define SET2_DIR_PIN     GPIO_PIN_5
+#define SET2_DIR_PIN     GPIO_PIN_7
 
 /* TIM5 (jeu 2) n'est pas dans CubeMX : initialisé ici. */
 static TIM_HandleTypeDef htim_set2;

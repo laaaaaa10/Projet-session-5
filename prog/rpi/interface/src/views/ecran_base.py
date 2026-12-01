@@ -1,47 +1,64 @@
 """
 ecran_base.py
 
-T01 - Mise en page commune aux écrans de T01 : un titre, un texte et une
-rangée de boutons. Le style ne s'applique qu'à ces écrans, pas aux pages
-des autres tâches.
+T01 - Mise en page commune aux écrans de T01 : un emblème, un titre et un
+texte centrés, puis une barre d'actions en bas (annuler à gauche, action
+principale à droite, comme les pages des autres tâches).
 
  Created on: 25 nov. 2026
       Author: Javier Bolduc
 """
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-STYLE = """
-QWidget { font-size: 26px; }
-QLabel#titre { font-size: 40px; font-weight: bold; }
-QPushButton { min-height: 90px; font-size: 28px; }
-"""
+from interface.src.views.composants import Embleme
+from interface.src.views.styles import MARGE_BAS
 
 
 class EcranBase(QWidget):
 
-    def __init__(self, titre):
+    def __init__(self, embleme=True):
         super().__init__()
-        self.setStyleSheet(STYLE)
-        layout = QVBoxLayout(self)
-
-        self.titre = QLabel(titre)
+        self.setObjectName("page")
+        self.embleme = Embleme() if embleme else None
+        self.titre = QLabel()
         self.titre.setObjectName("titre")
-        self.titre.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
         self.texte = QLabel()
-        self.texte.setWordWrap(True)
-        self.texte.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.texte.setObjectName("sousTitre")
+        for etiquette in (self.titre, self.texte):
+            etiquette.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.texte.setWordWrap(True)                # titre sur une ligne : hauteur minimale juste
 
-        self.zone_boutons = QHBoxLayout()
+        self.centre = QVBoxLayout()
+        self.centre.setSpacing(0)
+        if self.embleme is not None:
+            self.centre.addWidget(self.embleme, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.centre.addSpacing(22)
+        self.centre.addWidget(self.titre)
+        self.centre.addSpacing(8)
+        self.centre.addWidget(self.texte)
 
-        layout.addWidget(self.titre)
-        layout.addWidget(self.texte, 1)
-        layout.addLayout(self.zone_boutons)
+        self.barre = QHBoxLayout()
+        self.barre.setSpacing(16)
 
-    def ajouter_bouton(self, texte):
-        """Ajoute un bouton en bas de l'écran et le retourne."""
+        disposition = QVBoxLayout(self)
+        disposition.setContentsMargins(32, 16, 32, MARGE_BAS)
+        disposition.setSpacing(0)
+        disposition.addStretch(1)
+        disposition.addLayout(self.centre)
+        disposition.addStretch(1)
+        disposition.addLayout(self.barre)
+
+    def ajouter_contenu(self, widget, alignement=Qt.AlignmentFlag.AlignHCenter, espace=28):
+        """Ajoute un widget sous le texte."""
+        self.centre.addSpacing(espace)
+        self.centre.addWidget(widget, 0, alignement)
+
+    def ajouter_bouton(self, texte, role=""):
+        """role : "primaire" (vert, à droite), "annuler" (contour, à gauche) ou "" (gris)."""
         bouton = QPushButton(texte)
-        self.zone_boutons.addWidget(bouton)
+        bouton.setProperty("role", role)
+        bouton.setMinimumWidth(300)
+        self.barre.addWidget(bouton)
         return bouton

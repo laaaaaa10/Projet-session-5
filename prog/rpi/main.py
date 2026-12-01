@@ -2,6 +2,7 @@
 """Borne Raspberry Pi : assemblage des modules et liberation du materiel.
 
 Lancement : sudo python3 prog/rpi/main.py
+Ecran tactile T01 par defaut (sudo -E pour l'affichage) ; --console : borne console.
 Options : --port /dev/ttyAMA0 --gpio 17 --chip 0 --delai-ms 500
 Un badge seul consulte le compte. T04 doit demander un paiement explicitement.
 """
@@ -50,4 +51,8 @@ def main(argv=None, *, dossier_donnees=DOSSIER_ACTIF):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if "--console" in sys.argv:
+        sys.argv.remove("--console")
+        raise SystemExit(main())
+    from interface.ecran_tactile import main as ecran_tactile
+    raise SystemExit(ecran_tactile())

@@ -11,7 +11,7 @@ T01 - Configuration de la fenêtre principale de l'écran tactile.
 LARGEUR_ECRAN = 1024
 HAUTEUR_ECRAN = 600
 
-# Plein écran et curseur caché sur le Raspberry Pi (ignoré avec --simulation)
+# Plein écran et curseur caché sur le Raspberry Pi (False : fenêtre 1024 x 600 sur un PC)
 PLEIN_ECRAN = True
 
 # Délais (secondes)
@@ -22,3 +22,5 @@ DELAI_OPERATION_S = 300       # sécurité : rangement / récupération sans fin
 
 # Période de mise à jour des modules (T11) et du suivi de l'opération
 PERIODE_SUIVI_MS = 100
+
+SIMULATION = True             # SIMULATION : tout simulé tant que rien n'est branché

@@ -9,20 +9,18 @@ ParkingHigh_Process();      // dans while(1), vide pour l'instant
 ```
 Points d'entrée pour le CAN (bloquants, sauf IsBusy) : `ParkingHigh_Home()` (une fois avant le reste), `ParkingHigh_Store(case)`, `ParkingHigh_Retrieve(case)` (case 1 à 14), `ParkingHigh_IsBusy()`.
 
-Test sans CAN (main.c, USER CODE 3) : chaque appui sur le bouton bleu B1 fait Home, Store(1), 3 s, Retrieve(1). Changer le numéro de case dans les deux appels pour tester une autre case. À enlever quand le CAN est branché.
+Test sans CAN (main.c, USER CODE 3) : chaque appui sur le bouton bleu B1 fait Home puis un seul appel, `ParkingHigh_Store(case)` (dépôt) ou `ParkingHigh_Retrieve(case)` (récupération), case 1 à 14. À enlever quand le CAN est branché.
 
 ## Plateau et ascenseur (parking_high.c)
 - Les valeurs qui changent (pas, Hz, pauses, timeout) sont écrites directement dans les appels, pas dans le .h.
-- Plateau en demi-pas (MODE0 fermé sur le PCB-01) : 1 emplacement = 52 pas (mesuré), 400 Hz. 8 secteurs par tour (7 emplacements + 1 secteur vide, supposé aussi de 52 pas). L'ascenseur est en pas complet : il s'arrête sur les capteurs, aucun nombre de pas à ajuster.
-- Le plateau tourne toujours en `STEPPER_HORAIRE`, en supposant que ce sens va de l'emplacement 1 vers 7, puis le secteur vide, puis 1.
-- `Stepper_Rotate(&stepper_rotation, sens, pas, Hz)` : bloquant, avec rampe d'accélération.
-- `go_to_floor(étage)` : monte ou descend (selon l'étage actuel) jusqu'au capteur de l'étage visé, 167 Hz, timeout 120 s. Étage inconnu (0) : descend. Si ça échoue, l'étage redevient inconnu et Store/Retrieve sont refusés jusqu'au prochain Home.
-- Store : quai, bras `DRIVEMOTOR_ANTIHORAIRE` (rentre la voiture), étage, plateau, bras `DRIVEMOTOR_HORAIRE` (pousse la voiture dans l'emplacement). Retrieve : étage, plateau, bras `DRIVEMOTOR_ANTIHORAIRE`, quai, bras `DRIVEMOTOR_HORAIRE`.
-- Sens à confirmer sur la carte : `STEPPER_HORAIRE` / `STEPPER_ANTIHORAIRE` (plateau et ascenseur) et `DRIVEMOTOR_HORAIRE` / `DRIVEMOTOR_ANTIHORAIRE` (bras), directement dans les appels.
-- Hypothèses à confirmer avec l'équipe :
-  - case 1 à 7 = étage 2, case 8 à 14 = étage 3 (étage 1 = quai), emplacements 1 à 7 (`space_to_floor_slot`) ;
-  - plateau sans capteur : position suivie en logiciel, emplacement 1 au démarrage ;
-  - bras : 4,5 s à 80 % pour une course (estimé avec les specs du vérin, pas mesuré).
+- Étages (capteurs inductifs) : 0 = chute de sortie (bas), 1 = rampe d'entrée + cases 1 à 7, 2 = cases 8 à 14. Ascenseur en demi-pas, 334 Hz, `STEPPER_ANTIHORAIRE` = monte.
+- Plateau (le bras tourne avec) : 8 positions de 52 pas (demi-pas, 400 Hz). Position de la case 1 (et 8) ; `STEPPER_ANTIHORAIRE` -> cases 2, 3 ... 7 (9 ... 14) ; `STEPPER_HORAIRE` depuis la case 1 -> la rampe / chute (même angle aux étages 0 et 1). Jamais un tour complet (les fils du bras ne s'enroulent pas).
+- Avant la mise sous tension : plateau aligné à la main sur la case 1 (pas de capteur).
+- Bras = fourche : `DRIVEMOTOR_ANTIHORAIRE` = sort, `DRIVEMOTOR_HORAIRE` = rentre, 4,5 s à 80 % (estimé).
+- Prendre une voiture (`take_car`) : sortir la fourche sous la voiture, monter un peu (soulève), rentrer, redescendre. Déposer (`drop_car`) : monter un peu, sortir, redescendre (la voiture se pose), rentrer. Hauteur = 400 pas dans `lift`, à ajuster sur la maquette. Entre deux étapes, l'ascenseur est toujours au niveau du capteur et le bras rentré.
+- Home : rentre le bras, descend à l'étage 0.
+- Store(case) : étage 1, rampe, prendre, étage de la case, case, déposer.
+- Retrieve(case) : étage de la case, case, prendre, étage 0, chute, déposer.
 
 ## Moteurs pas-à-pas (stepper_motor.c)
 - Jeux de broches (STEP / DIR), choisis en haut du .c avec `STEPPER_ROTATION_PINS` (2) et `STEPPER_HEIGHT_PINS` (1) :
@@ -31,9 +29,9 @@ Test sans CAN (main.c, USER CODE 3) : chaque appui sur le bouton bleu B1 fait Ho
 |---|---|---|---|
 | 0 | PB14 | PC8 | en panne, ne pas utiliser |
 | 1 | PB0 (TIM3 CH3) | PC4 | hauteur : P11 pin 4 / pin 1 |
-| 2 | PA2 (TIM5 CH3) | PB5 | rotation : STEP sur P11 pin 2, DIR sur P9 pin 1, en direct |
+| 2 | PA2 (TIM5 CH3) | PB7 | rotation : STEP sur P11 pin 2, DIR sur P9 pin 2, en direct |
 
-- P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Broches mortes connues : PB1, PD2, PB14, PC8. Autres broches libres : P9 = PB5 / PB7 / PC11 / PA15 (pins 1 à 4), à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
+- P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Broches mortes connues : PB1, PD2, PB14, PC8, PB5 (soupçonnée). Autres broches libres : P9 = PC11 / PA15 (pins 3 et 4), P13 pin 4 = PD14, à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
 - Rampe : `STEPPER_START_HZ` (60) et `STEPPER_RAMP_MS` (800), en haut du .c. Si un moteur cale : baisser la fréquence demandée ou `STEPPER_START_HZ`, ou allonger `STEPPER_RAMP_MS`.
 - Drive PCB-01 : pas de potentiomètre de courant (Vref fixe, le courant est fixé par le moteur, environ 0,35 A). Les interrupteurs S1 (MODE0 à MODE2) changent seulement la taille du micropas, pas le couple : si on les change, refaire le nombre de pas par tour et les Hz.
 - Un moteur qui manque de force : regarder la DEL D1 du PCB-01 (protection de surintensité) et la tension d'alimentation sous charge.

@@ -23,6 +23,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "parking_high.h"
+#include "stepper_motor.h"
+#include "drive_motor.h"
 
 /* USER CODE END Includes */
 
@@ -125,9 +127,7 @@ int main(void)
     if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET)   /* test : bouton bleu */
     {
       ParkingHigh_Home();
-      ParkingHigh_Store(1U);
-      HAL_Delay(3000U);
-      ParkingHigh_Retrieve(1U);
+      ParkingHigh_Store(5U);   /* Store = dépôt, Retrieve = récupération ; case 1 à 14 */
     }
 
   }
