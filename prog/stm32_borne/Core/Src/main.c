@@ -19,17 +19,15 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "usb_host.h"
-#include <stdbool.h>
-#include <stdio.h>
-#include <string.h>
-#include "escpos.h"
-#include "impression.h"
-#include "can_borne.h"
-
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "can_borne.h"
+#include "impression.h"
+#include "luminosite.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,6 +46,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+ADC_HandleTypeDef hadc1;
+
 CAN_HandleTypeDef hcan1;
 
 I2C_HandleTypeDef hi2c1;
@@ -72,6 +72,7 @@ static void MX_SPI1_Init(void);
 static void MX_CAN1_Init(void);
 static void MX_USART3_UART_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_ADC1_Init(void);
 void MX_USB_HOST_Process(void);
 
 /* USER CODE BEGIN PFP */
@@ -130,6 +131,7 @@ int main(void)
   MX_CAN1_Init();
   MX_USART3_UART_Init();
   MX_USART2_UART_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
   Impression_Init();
   /* Démarrage du service CAN (mode loopback pour les essais sans RPi) */
@@ -141,6 +143,8 @@ int main(void)
   {
       debug("\r\nERREUR : initialisation CAN\r\n");
   }
+  /* T01 : mesure de luminosité (ADC1_IN15 / PC5) */
+    Luminosite_Init();
 
 
   /* USER CODE END 2 */
@@ -247,11 +251,31 @@ int main(void)
         {
             Impression_TraiterDateCAN(trame.data, trame.dlc);
         }
+        else if (trame.id == CAN_ID_SYNCHRO_CMD)
+        {
+             /* T01 : la RPi demande l'état des capteurs → renvoyer 0x320 */
+             Luminosite_TraiterSynchroCAN(trame.data, trame.dlc);
+        }
         /* 0x230 : notre propre réponse, reçue grâce au loopback (affichage seulement) */
     }
 
     /* 3) Délai d'appariement de T05 */
     Impression_Task();
+    /* T01 : mesure toutes les 500 ms + envoi 0x320 si nécessaire */
+    Luminosite_Task();
+    /* T01 : trace de la luminosité toutes les 2 s (essai sur banc) */
+    static uint32_t t_trace_lum = 0u;
+    if ((HAL_GetTick() - t_trace_lum) >= 2000u)
+    {
+        char txt_lum[64];
+        t_trace_lum = HAL_GetTick();
+        snprintf(txt_lum, sizeof(txt_lum), "Lum ADC=%u valide=%u erreurs=%lu\r\n",
+                 Luminosite_LireADC(),
+                 (unsigned)Luminosite_MesureValide(),
+                 (unsigned long)Luminosite_NbErreurs());
+        debug(txt_lum);
+    }
+
     /* Scénario 7 : 2e demande envoyée PENDANT l'impression de la 1re */
     if (paire2_a_envoyer && Impression_EstOccupee())
     {
@@ -310,6 +334,58 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief ADC1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_ADC1_Init(void)
+{
+
+  /* USER CODE BEGIN ADC1_Init 0 */
+
+  /* USER CODE END ADC1_Init 0 */
+
+  ADC_ChannelConfTypeDef sConfig = {0};
+
+  /* USER CODE BEGIN ADC1_Init 1 */
+
+  /* USER CODE END ADC1_Init 1 */
+
+  /** Configure the global features of the ADC (Clock, Resolution, Data Alignment and number of conversion)
+  */
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+  hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+  hadc1.Init.ScanConvMode = DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DMAContinuousRequests = DISABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
+  */
+  sConfig.Channel = ADC_CHANNEL_15;
+  sConfig.Rank = 1;
+  sConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN ADC1_Init 2 */
+
+  /* USER CODE END ADC1_Init 2 */
+
 }
 
 /**
