@@ -274,10 +274,19 @@ class TestsParcoursQtRetrait(unittest.TestCase):
         self.fail(str(self.vues[-1]))
 
     def test_fenetre_principale_refuse_sans_t04_avant_paiement(self):
+        # T04 est maintenant livré : ce cas « sans T04 » est forcé explicitement.
+        self.modifier('application.integration_t04.creer_module_t04', lambda *a, **k: None)
         self.ouvrir(partenaires=False)
         self.saisir()
         self.assertEqual(self.vues[-1].phase, 'REFUSE')
         self.assertIn('T04 non raccordée', self.vues[-1].message)
+        self.assertEqual(self.can.envoyees, [])
+
+    def test_fenetre_principale_avec_vrai_t04_refuse_tant_que_t12_non_assemble(self):
+        self.ouvrir(partenaires=False)
+        self.saisir()
+        self.assertEqual(self.vues[-1].phase, 'REFUSE')
+        self.assertIn('Aucun paiement demandé', self.vues[-1].message)
         self.assertEqual(self.can.envoyees, [])
 
     def test_parcours_complet_confirmations_repetitions_et_threads(self):
