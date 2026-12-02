@@ -50,6 +50,7 @@ Stepper_HandleTypeDef stepper_rotation = HANDLE_INIT(STEPPER_ROTATION_PINS);
 Stepper_HandleTypeDef stepper_height   = HANDLE_INIT(STEPPER_HEIGHT_PINS);
 
 static uint8_t set_ready[3] = { 1U, 0U, 0U };       /* le jeu 0 vient de CubeMX */
+static const IRQn_Type set_irq[3] = { TIM8_BRK_TIM12_IRQn, TIM3_IRQn, TIM5_IRQn };
 static volatile uint8_t emergency;                  /* 1 = arrêt d'urgence : tout départ est refusé */
 
 /* Configure DIR + STEP d'un jeu (1 ou 2). */
@@ -124,8 +125,22 @@ static HAL_StatusTypeDef set_init(uint8_t set)
     return HAL_OK;
 }
 
-/* Écrit DIR et la fréquence de STEP (50 %), puis lance le PWM. */
-static HAL_StatusTypeDef start_at(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz)
+/* Interruption de fin d'impulsion du canal de STEP */
+static uint32_t cc_it(uint32_t channel)
+{
+    if (channel == TIM_CHANNEL_1)
+    {
+        return TIM_IT_CC1;
+    }
+    if (channel == TIM_CHANNEL_2)
+    {
+        return TIM_IT_CC2;
+    }
+    return (channel == TIM_CHANNEL_3) ? TIM_IT_CC3 : TIM_IT_CC4;
+}
+
+/* Écrit DIR et la fréquence de STEP (50 %), puis lance le PWM. steps = 0 : sans fin ; sinon arrêt après exactement steps impulsions. */
+static HAL_StatusTypeDef start_at(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz, uint32_t steps)
 {
     if ((dev == NULL) || (freq_hz == 0U))
     {
@@ -149,18 +164,28 @@ static HAL_StatusTypeDef start_at(Stepper_HandleTypeDef *dev, StepperSens_t sens
     __HAL_TIM_SET_AUTORELOAD(dev->htim, periode);
     __HAL_TIM_SET_COMPARE(dev->htim, dev->channel, (periode + 1U) / 2U);
     __HAL_TIM_SET_COUNTER(dev->htim, 0U);
+    dev->htim->Instance->EGR = TIM_EGR_UG;              /* largeur chargée tout de suite : la 1re impulsion sort aussi */
+    __HAL_TIM_CLEAR_IT(dev->htim, cc_it(dev->channel));
+    if (steps != 0U)
+    {
+        HAL_NVIC_SetPriority(set_irq[dev->set], 0U, 1U);
+        HAL_NVIC_EnableIRQ(set_irq[dev->set]);
+    }
 
     uint32_t primask = __get_PRIMASK();
     __disable_irq();                                    /* aucun arrêt d'urgence entre le test et le départ */
-    if ((emergency != 0U) || (HAL_TIM_PWM_Start(dev->htim, dev->channel) != HAL_OK))
+    dev->pulses_left = steps;
+    dev->move_active = (steps != 0U) ? 1U : 0U;
+    if ((emergency != 0U)
+        || (((steps != 0U) ? HAL_TIM_PWM_Start_IT(dev->htim, dev->channel) : HAL_TIM_PWM_Start(dev->htim, dev->channel)) != HAL_OK))
     {
+        dev->move_active = 0U;
         __set_PRIMASK(primask);
         return HAL_ERROR;
     }
 
     dev->running = 1U;
     dev->ramping = 0U;
-    dev->move_active = 0U;
     dev->f_now = freq_hz;
     __set_PRIMASK(primask);
     return HAL_OK;
@@ -174,29 +199,31 @@ static uint8_t change_freq(Stepper_HandleTypeDef *dev, uint32_t freq_hz)
     {
         return 0U;
     }
+
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();                                    /* le compteur ne doit pas dépasser la nouvelle période pendant l'écriture */
     if ((__HAL_TIM_GET_COUNTER(dev->htim) + 10U) >= periode)
     {
+        __set_PRIMASK(primask);
         return 0U;
     }
-
     __HAL_TIM_SET_AUTORELOAD(dev->htim, periode);
     __HAL_TIM_SET_COMPARE(dev->htim, dev->channel, (periode + 1U) / 2U);
+    __set_PRIMASK(primask);
     return 1U;
 }
 
-/* Durée (ms) de "steps" pas : rampe de f0 à f1 sur STEPPER_RAMP_MS, puis f1 constant (*ramp = 0 si tout à f0).
- * Coupe à (pas - 0,5) pour garder le bon nombre de pas malgré l'incertitude de 1 ms. */
-static uint32_t move_time_ms(uint32_t steps, uint32_t f0, uint32_t f1, uint8_t *ramp)
+/* Durée prévue (ms) de "steps" pas : rampe de f0 à f1 sur STEPPER_RAMP_MS, puis f1 constant.
+ * Sert seulement de secours : le nombre de pas est compté en interruption. */
+static uint32_t move_time_ms(uint32_t steps, uint32_t f0, uint32_t f1)
 {
     uint64_t target2 = (uint64_t)((2U * steps) - 1U) * 1000U;
 
-    *ramp = 0U;
     if (f0 < f1)
     {
         uint64_t ramp2 = (uint64_t)(f0 + f1) * STEPPER_RAMP_MS;
         if (target2 > ramp2)
         {
-            *ramp = 1U;
             return STEPPER_RAMP_MS + (uint32_t)((target2 - ramp2 + (2U * (uint64_t)f1)) / (2U * (uint64_t)f1));
         }
     }
@@ -205,7 +232,7 @@ static uint32_t move_time_ms(uint32_t steps, uint32_t f0, uint32_t f1, uint8_t *
 
 HAL_StatusTypeDef Stepper_Start(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz)
 {
-    return start_at(dev, sens, freq_hz);
+    return start_at(dev, sens, freq_hz, 0U);
 }
 
 HAL_StatusTypeDef Stepper_Run(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz)
@@ -218,7 +245,7 @@ HAL_StatusTypeDef Stepper_Run(Stepper_HandleTypeDef *dev, StepperSens_t sens, ui
     uint32_t f0 = (freq_hz > STEPPER_START_HZ) ? STEPPER_START_HZ : freq_hz;
     uint32_t t0 = HAL_GetTick();
 
-    if (start_at(dev, sens, f0) != HAL_OK)
+    if (start_at(dev, sens, f0, 0U) != HAL_OK)
     {
         return HAL_ERROR;
     }
@@ -240,20 +267,36 @@ HAL_StatusTypeDef Stepper_Move(Stepper_HandleTypeDef *dev, StepperSens_t sens, u
     }
 
     uint32_t f0 = (freq_hz > STEPPER_START_HZ) ? STEPPER_START_HZ : freq_hz;
-    uint8_t ramp;
-    uint32_t ms = move_time_ms(steps, f0, freq_hz, &ramp);
+    uint32_t ms = move_time_ms(steps, f0, freq_hz);
     uint32_t t0 = HAL_GetTick();
 
-    if (start_at(dev, sens, f0) != HAL_OK)
+    if (start_at(dev, sens, f0, steps) != HAL_OK)
     {
         return HAL_ERROR;
     }
 
-    dev->ramping = ramp;
+    dev->ramping = (f0 < freq_hz) ? 1U : 0U;
     dev->f_target = freq_hz;
     dev->t_ramp0 = t0;
-    dev->move_active = 1U;
-    dev->t_move_end = t0 + ms;
+    dev->t_move_end = t0 + ms + 1000U;                  /* secours si l'interruption de fin ne vient pas (ms) */
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Stepper_MoveConstant(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t steps, uint32_t freq_hz)
+{
+    if ((dev == NULL) || (steps == 0U) || (freq_hz == 0U))
+    {
+        return HAL_ERROR;
+    }
+
+    uint32_t t0 = HAL_GetTick();
+
+    if (start_at(dev, sens, freq_hz, steps) != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
+
+    dev->t_move_end = t0 + (uint32_t)(((uint64_t)steps * 1000U) / freq_hz) + 1000U;   /* secours si l'interruption de fin ne vient pas (ms) */
     return HAL_OK;
 }
 
@@ -264,14 +307,14 @@ HAL_StatusTypeDef Stepper_Stop(Stepper_HandleTypeDef *dev)
         return HAL_ERROR;
     }
 
+    dev->move_active = 0U;
     dev->running = 0U;
     dev->ramping = 0U;
-    dev->move_active = 0U;
     if (set_ready[dev->set] == 0U)
     {
         return HAL_OK;                                  /* timer jamais configuré : rien à arrêter */
     }
-    return HAL_TIM_PWM_Stop(dev->htim, dev->channel);
+    return HAL_TIM_PWM_Stop_IT(dev->htim, dev->channel);
 }
 
 void Stepper_Update(Stepper_HandleTypeDef *dev)
@@ -285,7 +328,7 @@ void Stepper_Update(Stepper_HandleTypeDef *dev)
 
     if ((dev->move_active != 0U) && ((int32_t)(now - dev->t_move_end) >= 0))
     {
-        (void)Stepper_Stop(dev);
+        (void)Stepper_Stop(dev);                        /* secours seulement */
         return;
     }
 
@@ -363,6 +406,38 @@ HAL_StatusTypeDef Stepper_RotateUntil(Stepper_HandleTypeDef *dev, StepperSens_t 
         return HAL_ERROR;                               /* moteur déjà coupé par Stepper_EmergencyStop */
     }
     return Stepper_Stop(dev);
+}
+
+/* Fin d'une impulsion de STEP (front descendant) : compte les pas d'un Stepper_Move et arrête au bon nombre. */
+void HAL_TIM_PWM_PulseFinishedCallback(TIM_HandleTypeDef *htim)
+{
+    Stepper_HandleTypeDef *dev = (htim == stepper_rotation.htim) ? &stepper_rotation : &stepper_height;
+
+    if ((htim != dev->htim) || (dev->move_active == 0U))
+    {
+        return;
+    }
+    dev->pulses_left--;
+    if (dev->pulses_left == 0U)
+    {
+        (void)Stepper_Stop(dev);
+    }
+}
+
+/* Interruptions des timers de STEP (ne pas les activer dans CubeMX : elles sont ici) */
+void TIM3_IRQHandler(void)
+{
+    HAL_TIM_IRQHandler(&htim3);
+}
+
+void TIM5_IRQHandler(void)
+{
+    HAL_TIM_IRQHandler(&htim_set2);
+}
+
+void TIM8_BRK_TIM12_IRQHandler(void)
+{
+    HAL_TIM_IRQHandler(&htim12);
 }
 
 void Stepper_EmergencyStop(uint8_t on)

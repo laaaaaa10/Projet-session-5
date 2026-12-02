@@ -46,8 +46,7 @@ typedef enum
     CMD_LOWER,
     CMD_POSITION,
     CMD_EXTEND,
-    CMD_RETRACT,
-    CMD_CAR_ON_ARM          /* test au banc : le servo a posé la voiture sur le bras */
+    CMD_RETRACT
 } Command;
 
 typedef struct
@@ -91,27 +90,29 @@ static void add_phase(uint8_t type, uint8_t sens, uint8_t level, uint32_t amount
     }
 }
 
-/* Monte jusqu'au capteur, le dépasse, puis 3 tours : la voiture passe au-dessus du plancher. */
-static void plan_above(uint8_t level)
+/* Monte jusqu'au capteur, le dépasse, puis steps demi-pas de plus (400 = 1 tour) : la voiture passe au-dessus du plancher. */
+static void plan_above(uint8_t level, uint32_t steps)
 {
     add_phase(PHASE_UNTIL_SEEN, STEPPER_ANTIHORAIRE, level, 0U);
     add_phase(PHASE_UNTIL_CLEAR, STEPPER_ANTIHORAIRE, level, 0U);
-    add_phase(PHASE_HEIGHT, STEPPER_ANTIHORAIRE, 0U, 1200U);               /* 3 tours (1,8°, demi-pas) */
+    add_phase(PHASE_HEIGHT, STEPPER_ANTIHORAIRE, 0U, steps);
 }
 
-/* Descend jusqu'au capteur puis le dépasse : la fourche passe sous le plancher. */
+/* Dépose : descend jusqu'au capteur, le dépasse, puis 5 tours (loin du capteur avant de tourner). */
 static void plan_below(uint8_t level)
 {
     add_phase(PHASE_UNTIL_SEEN, STEPPER_HORAIRE, level, 0U);
     add_phase(PHASE_UNTIL_CLEAR, STEPPER_HORAIRE, level, 0U);
+    add_phase(PHASE_HEIGHT, STEPPER_HORAIRE, 0U, 2000U);                   /* 5 tours */
 }
 
-/* Avec une voiture : au-dessus du plancher. Vide : 3 tours sous le plancher. Niveau 0 : au capteur. */
+/* Avec une voiture : au-dessus du plancher. Vide : 3 tours sous le plancher. Niveau 0 : capteur du bas, puis un peu plus haut. */
 static void plan_level(uint8_t level)
 {
     if (level == 0U)
     {
         add_phase(PHASE_UNTIL_SEEN, STEPPER_HORAIRE, 0U, 0U);
+        add_phase(PHASE_HEIGHT, STEPPER_ANTIHORAIRE, 0U, 250U);
     }
     else if (level == current_level)
     {
@@ -123,7 +124,7 @@ static void plan_level(uint8_t level)
         {
             add_phase(PHASE_UNTIL_SEEN, STEPPER_HORAIRE, level, 0U);         /* arrive d'en haut : descend jusqu'au capteur */
         }
-        plan_above(level);
+        plan_above(level, 400U);                                           /* arrivée avec la voiture : 1 tour */
     }
     else
     {
@@ -144,11 +145,11 @@ static void plan_rotation(uint8_t position)
 {
     if (position > current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 52U);   /* 52 pas = 1 position */
+        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 51U);   /* 51 pas = 1 position */
     }
     else if (position < current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 52U);
+        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 51U);
     }
 }
 
@@ -202,7 +203,7 @@ static uint8_t run_phase(const Phase *phase)
             if (phase_started == 0U)
             {
                 phase_started = 1U;
-                return (Stepper_Move(&stepper_rotation, (StepperSens_t)phase->sens, phase->amount, 400U) == HAL_OK) ? PHASE_RUNNING : PHASE_FAILED;   /* sens, pas, Hz */
+                return (Stepper_MoveConstant(&stepper_rotation, (StepperSens_t)phase->sens, phase->amount, 60U) == HAL_OK) ? PHASE_RUNNING : PHASE_FAILED;   /* sens, pas, Hz : vitesse constante, sans rampe */
             }
             Stepper_Update(&stepper_rotation);
             if (Stepper_IsMoving(&stepper_rotation) != 0U)
@@ -243,7 +244,6 @@ static void finish_command(void)
             current_level = command_param;
             break;
         case CMD_LIFT:
-        case CMD_CAR_ON_ARM:
             loaded = 1U;
             break;
         case CMD_LOWER:
@@ -323,13 +323,20 @@ static uint8_t start_command(uint8_t cmd, uint8_t param)
             DriveMotor_EmergencyStop(0U);
             add_phase(PHASE_ARM, DRIVEMOTOR_ANTIHORAIRE, 0U, 4500U);        /* rétracte (butée interne du vérin), ms */
             plan_rotation(0U);
-            add_phase(PHASE_UNTIL_SEEN, STEPPER_HORAIRE, 0U, 0U);           /* niveau 0 */
+            plan_level(0U);
             break;
         case CMD_LEVEL:
             plan_level(param);
             break;
         case CMD_LIFT:
-            plan_above(current_level);
+            if (current_level == 0U)
+            {
+                add_phase(PHASE_HEIGHT, STEPPER_ANTIHORAIRE, 0U, 2000U);   /* entrée : 5 tours, la voiture quitte la rampe */
+            }
+            else
+            {
+                plan_above(current_level, 1200U);                           /* ramassage à la place : 3 tours */
+            }
             break;
         case CMD_LOWER:
             plan_below(current_level);
@@ -343,7 +350,7 @@ static uint8_t start_command(uint8_t cmd, uint8_t param)
         case CMD_RETRACT:
             add_phase(PHASE_ARM, DRIVEMOTOR_ANTIHORAIRE, 0U, 4500U);        /* rétracte, ms */
             break;
-        default:                                                            /* CMD_CAR_ON_ARM : rien ne bouge */
+        default:
             break;
     }
     if (phase_count == 0U)
@@ -536,7 +543,7 @@ uint8_t ParkingHigh_Store(uint8_t place)
 
     const Step test[] =
     {
-        { CMD_CAR_ON_ARM, 0U },                                             /* le servo a posé la voiture sur le bras */
+        { CMD_LIFT, 0U },                                                   /* voiture posée sur le bras : monte de 5 tours avant de rétracter */
         { CMD_RETRACT, 0U },
         { CMD_LEVEL, place_level(place) },                                  /* avec la voiture : au-dessus du plancher */
         { CMD_POSITION, place_position(place) },

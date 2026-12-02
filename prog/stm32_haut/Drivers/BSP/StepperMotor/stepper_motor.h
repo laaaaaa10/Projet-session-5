@@ -27,9 +27,10 @@ typedef struct
     uint8_t            set;       /* jeu de broches (voir stepper_motor.c) */
 
     /* état interne, ne pas toucher */
-    uint8_t            running;
+    volatile uint8_t   running;
     uint8_t            ramping;
-    uint8_t            move_active;
+    volatile uint8_t   move_active;
+    volatile uint32_t  pulses_left;   /* impulsions restantes d'un Stepper_Move (comptées en interruption) */
     uint32_t           f_now;
     uint32_t           f_target;
     uint32_t           t_ramp0;
@@ -54,8 +55,11 @@ HAL_StatusTypeDef Stepper_RotateUntil(Stepper_HandleTypeDef *dev, StepperSens_t 
 /* Tourne jusqu'à Stepper_Stop, avec rampe. */
 HAL_StatusTypeDef Stepper_Run(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz);
 
-/* N pas avec rampe, puis s'arrête tout seul (Stepper_IsMoving() repasse à 0). */
+/* Exactement N pas (comptés en interruption), avec rampe, puis s'arrête tout seul (Stepper_IsMoving() repasse à 0). */
 HAL_StatusTypeDef Stepper_Move(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t steps, uint32_t freq_hz);
+
+/* Exactement N pas à fréquence constante, sans rampe (même vitesse du début à la fin), puis s'arrête tout seul. */
+HAL_StatusTypeDef Stepper_MoveConstant(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t steps, uint32_t freq_hz);
 
 /* Fréquence constante, sans rampe, jusqu'à Stepper_Stop. */
 HAL_StatusTypeDef Stepper_Start(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz);
