@@ -151,6 +151,13 @@ Essais complémentaires avant paiement, sur un nouveau lancement si nécessaire 
 - Sans résultat T05, attendre le délai : numéro toujours affiché, choix
   **J'ai noté le numéro**. Ne pas en déduire que l'impression fonctionne.
 
+## Radar et veille
+
+Le même banc accepte désormais `--radar-reel`. Voir le
+[protocole radar/veille](ESSAI_RADAR_VEILLE_T01_T12.md) pour le transfert Git,
+les prérequis I2C, les traces et les limites de validation. Sans cette option,
+le radar reste simulé comme dans le présent essai.
+
 ## Essais logiciels exécutés
 
 Le **2 décembre 2026**, Python 3.12.16 / PyQt6 6.12.1 / python-can 4.6.1 /

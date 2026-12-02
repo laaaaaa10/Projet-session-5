@@ -24,6 +24,7 @@ from communications.can_bus import ServiceCAN
 from commun.t13.configuration import ConfigurationMQTT
 from commun.t13.transport import TransportMQTT
 from exemples.impression_t04_banc import BilletsT04Banc, CanImpressionSeule, SupervisionBancImprimante
+from exemples.radar_veille_banc import RadarBancReel
 from modules.facturation import EtatTransaction
 from modules.lecteur_nfc_rfid import lire_arguments
 from outils.essai_integration_paiement import nouveau_dossier
@@ -31,9 +32,13 @@ from outils.essai_paiement_mqtt import BancEcranMQTT
 
 
 class BancPaiementImprimante(BancEcranMQTT):
-    def __init__(self, dossier, *, port_impression=None, **options):
+    def __init__(self, dossier, *, port_impression=None, radar_reel=False,
+                 options_radar=None, **options):
         self._actions_impression, self._traces_impression = SimpleQueue(), SimpleQueue()
         self._billet_demande = False
+        self.radar_reel = radar_reel
+        radar_banc = RadarBancReel(**(options_radar or {})) if radar_reel else None
+        self._journal_veille, self._etat_veille = None, None
         self._patch_impression = ExitStack()
         self._journal_impression = None
         self.port_impression = port_impression or CanImpressionSeule(ServiceCAN())
@@ -47,6 +52,10 @@ class BancPaiementImprimante(BancEcranMQTT):
                 "interface.src.hardware.services.creer_gestion_billets", self._creer_billets))
             super().__init__(dossier, **options)
             self._journal_impression = (self.dossier / "impression.jsonl").open("x", encoding="utf-8")
+            if radar_reel:
+                self.services.radar.arreter()
+                self.services.radar = radar_banc
+                self._journal_veille = (self.dossier / "radar_veille.jsonl").open("x", encoding="utf-8")
             self.ecran.page_billet.billet_confirme.connect(self._billet_confirme)
         except BaseException:
             self.port_impression.arreter()
@@ -112,6 +121,31 @@ class BancPaiementImprimante(BancEcranMQTT):
                 break
             self._afficher_billet()
         self._vider_traces_impression()
+        self._observer_veille()
+
+    def _observer_veille(self):
+        if not self.radar_reel:
+            return
+        radar, controleur = self.services.radar, self.ecran.controleur
+        disponible = radar.est_disponible()
+        etat = {"disponible": disponible,
+                "presence": radar.lire_presence() if disponible else None,
+                "erreur": radar.derniere_erreur,
+                "en_veille": controleur.veille.en_veille,
+                "page": self.ecran.ecran_courant(),
+                "transaction_active": controleur.transaction_active,
+                "injections_refusees": radar.bilan()["injections_refusees"]}
+        if etat == self._etat_veille:
+            return
+        self._etat_veille = etat
+        evenement = {"type": "T01_RADAR_VEILLE", "a_monotone": time.monotonic(),
+                     "delai_veille_s": controleur.veille.delai_s,
+                     "temps_avant_veille_s": round(controleur.veille.temps_avant_veille(), 1),
+                     **etat, **radar.bilan()}
+        if self._journal_veille is not None:
+            self._journal_veille.write(json.dumps(evenement, ensure_ascii=False) + "\n")
+            self._journal_veille.flush()
+        self.afficher("T01 | " + json.dumps(evenement, ensure_ascii=False))
 
     def _vider_traces_impression(self):
         while True:
@@ -129,7 +163,14 @@ class BancPaiementImprimante(BancEcranMQTT):
         self.afficher("BANC : vrais T01/T02/T04/T05/T11/T12/T13 ; MQTT réel, données de test.")
         self.afficher("IMPRIMANTE : " + ("SIMULÉE (tests automatiques)" if self.port_impression.simulation
                                             else "RÉELLE via ServiceCAN -> STM32 Borne -> UART"))
-        self.afficher("SIMULÉS : dépôt initial, CAN mécanique, moteurs, IR, barrière, sécurité, radar et luminosité.")
+        self.afficher("SIMULÉS : dépôt initial, CAN mécanique, moteurs, IR, barrière, sécurité et luminosité.")
+        if self.radar_reel:
+            radar = self.services.radar
+            self.afficher(f"RADAR RÉEL : I2C {radar.numero_bus}, 0x{radar.adresse:02X}, lecture {radar.lecture}. Aucun réglage écrit.")
+            self.afficher("VEILLE T01 : page noire après 30 s sans présence ni toucher, hors transaction. Réveil radar ou tactile.")
+            self.afficher("F2 ignoré : aucune présence simulée. Une erreur I2C reste une indisponibilité, pas une absence mesurée.")
+        else:
+            self.afficher("RADAR : SIMULÉ (ajouter --radar-reel pour lire le C4001).")
         self.afficher("CAN imprimante : seules 0x360/0x361 autorisées ; aucun heartbeat RPi ou ordre moteur.")
         self.afficher("RFID : " + ("RÉEL" if self.rfid_reel else "SIMULÉ"))
         c = self.configuration
@@ -162,6 +203,12 @@ class BancPaiementImprimante(BancEcranMQTT):
                 if self._journal_impression is not None:
                     self._journal_impression.close()
                     self._journal_impression = None
+                if self._journal_veille is not None:
+                    self._journal_veille.write(json.dumps({"type": "FIN_RADAR",
+                        **self.services.radar.bilan()}) + "\n")
+                    self._journal_veille.close()
+                    self._journal_veille = None
+                    self.afficher(f"Compte rendu radar/veille : {self.dossier / 'radar_veille.jsonl'}")
                 self._patch_impression.close()
 
 
@@ -170,10 +217,17 @@ def main(argv=None):
     parser.add_argument("--imprimante-reelle", action="store_true", required=True,
                         help="ouvrir can0, réservé aux seules trames d'impression")
     parser.add_argument("--rfid-reel", action="store_true")
+    parser.add_argument("--radar-reel", action="store_true",
+                        help="lire le C4001 I2C avec la veille T01 existante")
+    parser.add_argument("--adresse-radar", type=lambda s: int(s, 0), choices=(0x2A, 0x2B), default=0x2A)
+    parser.add_argument("--lecture-radar", choices=("octet", "bloc"), default="octet",
+                        help="octet : accès T01 actuel ; bloc : accès employé par DFRobot")
     parser.add_argument("--fenetre", action="store_true")
     parser.add_argument("--dossier", type=Path)
     args, autres = parser.parse_known_args(argv)
     options = vars(lire_arguments(autres))
+    if not args.radar_reel and (args.adresse_radar != 0x2A or args.lecture_radar != "octet"):
+        parser.error("Les options radar demandent --radar-reel")
     try:
         config = ConfigurationMQTT.depuis_environnement()
         dossier = nouveau_dossier(args.dossier)
@@ -181,7 +235,9 @@ def main(argv=None):
         parser.error(str(erreur))
     app = QApplication.instance() or QApplication([sys.argv[0]])
     banc = BancPaiementImprimante(dossier, configuration=config, rfid_reel=args.rfid_reel,
-                                options_lecteur=options, afficher=lambda t: print(t, flush=True))
+                                options_lecteur=options, radar_reel=args.radar_reel,
+                                options_radar={"adresse": args.adresse_radar, "lecture": args.lecture_radar},
+                                afficher=lambda t: print(t, flush=True))
     def terminal():
         for ligne in sys.stdin:
             banc.injecter(ligne)
