@@ -74,7 +74,7 @@ class ObservationsIR:
             date = self._dates.get('rampe')
             return self.rampe if date is not None and self.horloge() - date < self.fraicheur else None
 
-    def actualiser(self):
+    def actualiser(self, *, interroger=True):
         with self._verrou:
             for p, date in list(self._dates.items()):
                 if self.horloge() - date >= self.fraicheur:
@@ -83,7 +83,7 @@ class ObservationsIR:
                     else:
                         self.modele.changer_presence(p, Presence.INCONNU)
                     del self._dates[p]
-        if self.horloge() - self._poll >= 1:
+        if interroger and self.horloge() - self._poll >= 1:
             self._poll = self.horloge()
             self.can.envoyer(0x302, b'\xff')
 

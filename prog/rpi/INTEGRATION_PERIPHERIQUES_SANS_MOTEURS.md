@@ -38,6 +38,14 @@ existant modifié est le choix du profil dans `main.py` (quatre lignes).
 - Émissions physiques autorisées : `0x080 [01]` (capteurs), `0x302` (IR), `0x340`
   (témoins), `0x130` (éclairage niveaux 1/2), `0x360/361` (impression). Toute autre
   émission est refusée, dont moteurs, arrêt/réarmement et heartbeat RPi.
+- Les consignes DEL et éclairage T07 sont regroupées par cible (16 maximum),
+  puis envoyées **une à la fois, au plus toutes les 100 ms**, sans attente bloquante
+  ni rattrapage en rafale. Une nouvelle couleur remplace celle encore en attente.
+  Les lectures IR et les deux trames du billet restent immédiates ; le délai ACK
+  T07 commence seulement à l'émission réelle.
+- Une erreur d'envoi CAN annule les consignes différées, verrouille le port et
+  interrompt l'entrée. Aucun rejeu automatique au retour du transport. Un échec
+  d'émission T07 est noté `EMISSION_ECHOUEE`, pas `SANS_REPONSE`.
 - Les réponses mécaniques physiques ne valident pas le simulateur. Un IR sélectionné
   réel n'accepte jamais un événement virtuel comme secours. Les arrêts physiques
   `0x001/002/003` sont reçus. L'arrêt T13 coupe la commande du servo et verrouille le
@@ -144,6 +152,36 @@ Journaux : `~/esa-essais/paiement-.../`. Ils peuvent contenir des identifiants d
 comptes/billets : ne pas les publier dans une PR publique. Les données de test
 ne remplacent jamais les données actives de l'application.
 
+## Diagnostic CAN du 2 décembre 2026
+
+Le premier essai du profil a révélé une erreur d'émission **105 / No buffer space
+available**, avant dépôt et paiement. La rafale initiale de 14 consignes DEL
+pouvait dépasser la file `can0` de 10 trames. Le raccordement temporise maintenant
+ces consignes et inclut un essai avec une file de capacité limitée. Cela ne prouve
+pas que toute erreur 105 vient de cette seule rafale : un transport bloqué peut
+également remplir sa file.
+
+Sur matériel, après fermeture du banc et redémarrage de `can0`, la demande
+`0x080 [01]` a reçu une mesure Borne `0x320`. La demande T06 `0x302 [01]` n'a reçu
+aucune `0x301` dans les deux secondes. L'écoute passive n'a pas observé les
+heartbeats Haut `0x041` et Bas `0x042`, même pendant six secondes de lecture
+brute sans les filtres de ServiceCAN. Les voyants Bas/Haut ont été rapportés
+actifs et clignotants. La liaison Pi/Borne fonctionne pour cette lecture ; les
+fonctions Bas/Haut restent à retrouver. Les compteurs RX abandonnés sont des
+compteurs cumulés, pas une preuve de l'origine du défaut.
+
+Le code `stm32_borne` livré pour l'imprimante ne publie pas de heartbeat périodique.
+Les codes William dans `stm32_bas` et `stm32_haut` prévoient leurs heartbeats ;
+le binaire réellement chargé sur chaque carte doit être vérifié par son responsable.
+Ne pas utiliser le bouton bleu comme simple test de communication : le programme
+Haut peut l'associer à des essais mécaniques.
+
+Après correction et contrôle du montage, un **nouveau lancement du banc** crée
+ses données de test et revient HORS_SERVICE. Ne pas effacer les journaux d'un
+parcours confirmé interrompu pour prétendre l'avoir terminé. La cadence corrigée
+reste à essayer sur le Pi ; le radar reste activé, ses erreurs I2C ne sont pas
+corrigées par ce changement CAN.
+
 ## Démarrage de session
 
 Après validation et depuis le worktree qui restera installé, **Pi** :
@@ -174,7 +212,7 @@ Mosquitto doit être installé ou indiqué par `ESA_TEST_MOSQUITTO`.
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH=prog/tests:prog/rpi:prog \
 ~/.venvs/esa-t13/bin/python -B -m unittest \
-  test_t12_peripheriques test_t12_lancement_pi -v
+  test_t12_cadence_can test_t12_peripheriques test_t12_lancement_pi -v
 ```
 
 Les tests injectent faux I2C et servo ; ils n'ouvrent ni I2C réel ni can0.
@@ -184,6 +222,11 @@ ignoré, couvrant T01/T03/T04/T05/T11/T12/T13 et les bancs MQTT/imprimante/radar
 **19 tests ciblés du nouveau profil et du lanceur réussis après la revue finale**,
 y compris la fermeture propre sur SIGTERM. Ce second passage reprend des tests
 déjà inclus dans le groupe précédent ; les nombres ne sont pas à additionner.
+Correctif CAN 105 : **28 tests ciblés réussis** après correction (file limitée,
+cadence et regroupement T07, erreurs sans rejeu, parcours Qt/MQTT, lancement).
+Les 36 autres tests imprimante/radar du passage de régression ont également réussi.
+Les essais attendent les émissions différées réelles du faux transport et le
+heartbeat final du moteur simulé, sans élargir les conditions de sécurité.
 Ces chiffres décrivent des essais automatiques sur PC, pas une validation matérielle.
 
 ## Sources et limites restantes
@@ -196,6 +239,8 @@ Ces chiffres décrivent des essais automatiques sur PC, pas une validation maté
 - [Luminosité](modules/luminosite.py), [éclairage](modules/eclairage.py),
   [contrat T07](../stm32_haut/Core/Inc/t07_del.h).
 - Document maître ESA v0.5 : T01, T03, T04, T12, T13 ; protocole CAN v1.6 §6 et §8.
+- [SocketCAN — noyau Linux](https://www.kernel.org/doc/html/latest/networking/can.html),
+  [interface python-can](https://python-can.readthedocs.io/en/stable/interfaces/socketcan.html).
 - [Autostart freedesktop](https://specifications.freedesktop.org/autostart/latest/),
   [format Exec](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).
 

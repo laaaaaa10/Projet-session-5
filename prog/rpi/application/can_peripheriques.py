@@ -37,14 +37,31 @@ def verifier_emission(ident, d):
 
 
 class PortPeripheriques:
-    def __init__(self, service, *, simulation=False, publier=lambda e: None):
+    """CAN périphériques ; les consignes T07 sont étalées sans bloquer Qt.
+
+    Au plus 16 consignes en attente (14 places + 2 niveaux), une par 100 ms.
+    La dernière couleur remplace la précédente pour la même cible. Les lectures
+    IR et les deux trames du billet restent immédiates. Aucun rejeu sur erreur.
+    """
+    def __init__(self, service, *, simulation=False, publier=lambda e: None,
+                 horloge=time.monotonic):
         self.service, self.simulation, self.publier = service, simulation, publier
-        self.suivi = None
+        self.suivi, self.horloge = None, horloge
+        self._verrou = RLock()
+        self._t07 = {}
+        self._prochain_t07 = float('-inf')
+        self._erreur_envoi = ''
+        self._arrete = False
 
     def demarrer(self):
         self.service.demarrer()
 
     def arreter(self):
+        with self._verrou:
+            self._arrete = True
+            self._t07.clear()  # aucune consigne différée après fermeture du banc
+            if self.suivi is not None:
+                self.suivi.annuler_differes()
         self.service.arreter()
 
     def abonner(self, ids, rappel):
@@ -53,14 +70,58 @@ class PortPeripheriques:
             raise ValueError("Abonnement physique hors périphériques")
         self.service.abonner(ids, rappel)
 
+    def _verifier_disponible(self):
+        if self._arrete:
+            raise RuntimeError('Port périphériques arrêté')
+        if self._erreur_envoi:
+            raise RuntimeError('Envoi CAN verrouillé : ' + self._erreur_envoi)
+
     def envoyer(self, ident, data):
         d = bytes(data)
         verifier_emission(ident, d)
-        # Inscrire l'attente AVANT l'émission : un ACK peut arriver immédiatement.
+        with self._verrou:
+            self._verifier_disponible()
+            if ident in (0x130, 0x340):
+                self._t07[(ident, d[1])] = d
+                if self.suivi is not None:
+                    self.suivi.differer(ident, d)
+            else:
+                self._emettre(ident, d)
+
+    def actualiser(self):
+        """Une consigne maximum ; aucun rattrapage en rafale après un retard."""
+        with self._verrou:
+            self._verifier_disponible()
+            maintenant = self.horloge()
+            if not self._t07 or maintenant < self._prochain_t07:
+                return
+            ident, cible = next(iter(self._t07))
+            d = self._t07.pop((ident, cible))
+            self._prochain_t07 = maintenant + 0.1
+            self._emettre(ident, d)
+
+    def _emettre(self, ident, d):
+        # Le délai d'ACK commence à l'émission, jamais à la mise en attente.
         if self.suivi is not None and ident in (0x130, 0x340):
             self.suivi.commander(ident, d)
-        self.service.envoyer(ident, d)
+        try:
+            self.service.envoyer(ident, d)
+        except Exception as e:
+            self._erreur_envoi = f'0x{ident:03X} : {e}'
+            self._t07.clear()
+            if self.suivi is not None:
+                self.suivi.annuler_differes()
+                if ident in (0x130, 0x340):
+                    self.suivi.echec_envoi(ident, d)
+            self.publier({'type': 'CAN_EMISSION_ECHOUEE', 'ident': ident,
+                          'erreur': str(e)})
+            raise  # ni répétition automatique ni impression différée après panne
         self.publier({"type": "CAN_PERIPHERIQUE", "ident": ident, "donnees": d.hex(' ')})
+
+    def diagnostic(self):
+        with self._verrou:
+            return {'t07_en_attente': len(self._t07), 'intervalle_t07_s': 0.1,
+                    'erreur_envoi': self._erreur_envoi}
 
 
 class CanBancMixte:
@@ -133,12 +194,34 @@ class SuiviT07:
         port.suivi = self
         port.abonner([0x341, 0x342, 0x351, 0x352], self.recevoir)
 
+    def differer(self, ident, d):
+        reponse = (0x341 if d[1] <= 7 else 0x342) if ident == 0x340 else 0x350 + d[1]
+        cle = (reponse, d[1])
+        with self._verrou:
+            self.attentes.pop(cle, None)  # l'ancien ACK ne confirme pas la nouvelle couleur
+            self.etats[cle] = 'EN_ATTENTE_EMISSION'
+
+    def annuler_differes(self):
+        with self._verrou:
+            for cle, etat in list(self.etats.items()):
+                if etat == 'EN_ATTENTE_EMISSION':
+                    self.etats[cle] = 'ANNULEE_AVANT_EMISSION'
+
     def commander(self, ident, d):
         reponse = (0x341 if d[1] <= 7 else 0x342) if ident == 0x340 else 0x350 + d[1]
         cle = (reponse, d[1])
         with self._verrou:
             self.attentes[cle] = (d[0], self.horloge() + 1.0)
             self.etats[cle] = "ATTENTE"
+
+    def echec_envoi(self, ident, d):
+        reponse = (0x341 if d[1] <= 7 else 0x342) if ident == 0x340 else 0x350 + d[1]
+        cle = (reponse, d[1])
+        with self._verrou:
+            attente = self.attentes.get(cle)
+            if attente is not None and attente[0] == d[0]:
+                del self.attentes[cle]
+                self.etats[cle] = 'EMISSION_ECHOUEE'
 
     def recevoir(self, ident, data):
         d = bytes(data)

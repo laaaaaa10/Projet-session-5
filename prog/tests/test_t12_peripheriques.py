@@ -81,8 +81,8 @@ class TestsContratsPeripheriques(unittest.TestCase):
         self.assertEqual(virtuel.envoyees, [(0x302, b'\2'), (0x100, b'\1\1\1')])
 
     def test_del_logique_ack_corrige_et_expiration(self):
-        c = Capture(); p = PortPeripheriques(c)
-        temps = [100.0]
+        c = Capture(); temps = [100.0]
+        p = PortPeripheriques(c, horloge=lambda: temps[0])
         suivi = SuiviT07(p, horloge=lambda: temps[0])
         m = ModeleStationnement()
         for n in range(1, 15):
@@ -92,19 +92,24 @@ class TestsContratsPeripheriques(unittest.TestCase):
         m.changer_etat(4, EtatPlace.MAINTENANCE)
         m.changer_presence(5, Presence.PRESENT)
         t = TemoinsPlaces(p, m, horloge=lambda: temps[0]); t.actualiser()
+        self.assertEqual(c.envoyees, [])  # mise en attente, pas encore émission
+        p.actualiser()
+        c.emettre(0x342, [1,1,1]); c.emettre(0x341, [99,1,1])
+        self.assertEqual(suivi.diagnostic()['0x341/1'], 'ATTENTE')
+        c.emettre(0x341, [1,1,1])
+        self.assertEqual(suivi.diagnostic()['0x341/1'], 'ACCEPTEE')
+        for _ in range(13):
+            temps[0] += 0.11
+            p.actualiser()
         couleurs = {d[1]: tuple(d[2:]) for i, d in c.envoyees}
         self.assertEqual(couleurs[1], (0,80,0,0))
         self.assertEqual(couleurs[2], (0,0,80,0))
         self.assertEqual(couleurs[3], (80,0,0,0))  # absence pendant retrait ne libère pas
         self.assertEqual(couleurs[4], (80,35,0,0))
         self.assertEqual(couleurs[5], (80,80,0,1))
-        c.emettre(0x342, [1,1,1]); c.emettre(0x341, [99,1,1])
-        self.assertEqual(suivi.diagnostic()['0x341/1'], 'ATTENTE')
-        c.emettre(0x341, [1,1,1])
-        self.assertEqual(suivi.diagnostic()['0x341/1'], 'ACCEPTEE')
         temps[0] += 2; suivi.actualiser()
         self.assertEqual(suivi.diagnostic()['0x341/2'], 'SANS_REPONSE')
-        t.actualiser(); self.assertEqual(len(c.envoyees),14)
+        t.actualiser(); p.actualiser(); self.assertEqual(len(c.envoyees),14)
 
     def test_ir_invalide_perime_et_ancien_reste_inconnu(self):
         c = Capture(); m = ModeleStationnement(); temps=[100.0]
@@ -267,6 +272,8 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         e.controleur.retour_accueil()
 
     def paiement(self):
+        # Le heartbeat final du moteur simulé est distinct de la fin T11.
+        self.attendre(lambda: self.b.retrait.gestion.verifier_disponibilite(10, avec_ir=False) == '')
         e=self.b.ecran
         e.ecran_accueil.bouton_retrait.click()
         e.page_saisie_billet._champ.setText(str(self.numero)); e.page_saisie_billet._valider_manuel()
@@ -279,7 +286,11 @@ class TestsParcoursPeripheriques(unittest.TestCase):
     def test_parcours_complet_depuis_depot_jusqua_cloture_et_leds(self):
         self.confirmer_depot()
         self.assertEqual(len(self.mouvements),1)  # fermé, aucun ordre avant billet reçu
+        self.attendre(lambda: any(i==0x340 and d[1:]==bytes([10,0,0,80,0])
+                                 for i,d in self.physique.envoyees))
         self.ranger()
+        self.attendre(lambda: any(i==0x340 and d[1:]==bytes([10,80,0,0,0])
+                                 for i,d in self.physique.envoyees))
         e=self.b.services.entree
         nombre=len(self.mouvements)
         e.billet_confirme(self.numero,10)
@@ -295,6 +306,8 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.assertEqual(self.nb_evenement('PAYE'),1)
         self.assertEqual(self.solde(),avant)
         self.assertTrue(all(i in (0x080,0x130,0x340,0x360,0x361) for i,d in self.physique.envoyees))
+        self.attendre(lambda: [d[2:] for i,d in self.physique.envoyees
+                               if i==0x340 and d[1]==10][-1:] == [bytes([0,80,0,0])])
         couleurs=[d[2:] for i,d in self.physique.envoyees if i==0x340 and d[1]==10]
         for c in (bytes([0,0,80,0]),bytes([80,0,0,0]),bytes([0,80,0,0])):
             self.assertIn(c,couleurs)
@@ -328,6 +341,24 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.assertIn('121',self.b.diagnostic()['radar_erreur'])
         self.assertEqual(self.mouvements,[])
 
+
+    def test_erreur_105_can_verrouille_avant_depot_sans_rejeu_ni_servo(self):
+        envoyer = self.physique.envoyer
+        def file_pleine(ident, data):
+            raise OSError(105, 'No buffer space available')
+        self.physique.envoyer = file_pleine
+        self.b.port.envoyer(0x340, bytes([201, 1, 0, 80, 0, 0]))
+        self.attendre(lambda: self.b.service.etat == 'ARRET_VERROUILLE')
+        self.assertIn('105', self.b.port.diagnostic()['erreur_envoi'])
+        self.assertEqual(self.mouvements, [])
+        self.assertEqual(self.b.services.depot.etape, EtapeDepot.INACTIF)
+        self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'), 0)
+        emissions = len(self.physique.envoyees)
+        self.physique.envoyer = envoyer
+        self.avancer(1200)  # le retour du transport ne relance rien
+        self.assertEqual(len(self.physique.envoyees), emissions)
+        self.assertEqual(self.b.service.etat, 'ARRET_VERROUILLE')
+        self.assertEqual(self.mouvements, [])
 
     def test_panne_servo_verrouille_sans_relance_ni_depart_t11(self):
         self.confirmer_depot()
@@ -389,8 +420,9 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.attendre(lambda:self.b.services.luminosite.derniere_mesure==2048)
         self.stm.changer_luminosite(100)
         self.attendre(lambda:self.b.services.luminosite.derniere_mesure==100)
+        self.attendre(lambda: any(i==0x130 and d[1:]==bytes([1,255,255,255])
+                                 for i,d in self.physique.envoyees))
         self.attendre(lambda:self.b.suivi_t07.diagnostic().get('0x351/1')=='ACCEPTEE')
-        self.assertTrue(any(i==0x130 and d[1:]==bytes([1,255,255,255]) for i,d in self.physique.envoyees))
         self.b.can_mixte._recevoir_physique(0x320,b'\xff\xff')
         self.assertEqual(self.b.services.luminosite.derniere_mesure,100)
         self.assertEqual(self.b.services.eclairage.mesure,100)

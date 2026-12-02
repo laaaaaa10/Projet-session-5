@@ -86,6 +86,7 @@ class BancPeripheriques(BancEcran):
         self._extensions = ExitStack()
         self._journal = None
         self._signature = None
+        self._incident_peripherique = ''
         self.port = port or PortPeripheriques(ServiceCAN())
         self.port.publier = self.tracer
         self.profil = {'imprimante': 'SIMULEE' if self.port.simulation else 'REELLE',
@@ -248,16 +249,23 @@ class BancPeripheriques(BancEcran):
         if not self._started:
             return
         try:
-            self.capteurs.actualiser()
-            self.temoins.actualiser()
-            self.suivi_t07.actualiser()
+            # Les observations périment encore après un incident, sans nouvelles
+            # émissions. Un port en défaut reste verrouillé jusqu'à l'arrêt du banc.
+            self.capteurs.actualiser(interroger=not self._incident_peripherique)
+            if not self._incident_peripherique:
+                self.temoins.actualiser()
+                self.port.actualiser()
         except Exception as e:
-            self.services.entree.interrompre('Communication périphérique : ' + str(e))
+            if not self._incident_peripherique:
+                self._incident_peripherique = str(e)
+                self.services.entree.interrompre('Communication périphérique : ' + str(e))
+        self.suivi_t07.actualiser()
         self._maj_services()
 
     def diagnostic(self):
         radar = self.services.radar
-        return {'profil': self.profil, 'radar_disponible': radar.est_disponible() if self.radar_reel else False,
+        return {'profil': self.profil, 'CAN_peripheriques': self.port.diagnostic(),
+            'radar_disponible': radar.est_disponible() if self.radar_reel else False,
             'radar_erreur': radar.derniere_erreur if self.radar_reel else 'Désactivé explicitement',
             'IR_rampe': self.capteurs.presence_rampe(),
             'ADC': self.services.luminosite.derniere_mesure,
@@ -322,6 +330,7 @@ class BancPeripheriques(BancEcran):
         self.afficher('BANC INTÉGRÉ : écran T01 et vrais T02/T03/T04/T05/T11/T12/T13, données de test.')
         self.afficher('MOTEURS T08/T09/T10 ET SÉCURITÉ MÉCANIQUE SIMULÉS. Aucune commande moteur sur can0.')
         self.afficher('PÉRIPHÉRIQUES : ' + json.dumps(self.profil, ensure_ascii=False))
+        self.afficher('T07 : au plus une consigne DEL/éclairage toutes les 100 ms ; aucun rejeu après erreur CAN.')
         self.afficher('Barrière : seule action mécanique réelle ; positions estimées, sans capteur de fin de course.')
         self.afficher('1. Terminal : fermer-barriere. Vérifier visuellement la fermeture. PC : Remettre en service.')
         if not self.rampe_reelle:
