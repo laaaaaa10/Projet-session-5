@@ -160,9 +160,15 @@ class TestsInterfaceT04(BancComptes):
 
 
 class TestsBranchementT04(unittest.TestCase):
-    def test_branchement_par_defaut_nactive_aucun_t04(self):
+    def test_branchement_construit_t04_sans_demande_automatique(self):
+        # T04 livré : le branchement construit le vrai module, sans aucun appel à T02.
         paiements = Mock()
-        self.assertIsNone(integration_t04.creer_module_t04(paiements))
+        with TemporaryDirectory() as dossier:
+            t04 = integration_t04.creer_module_t04(paiements, dossier=dossier)
+            self.assertIsNotNone(t04)
+            self.assertIs(integration_t04.module_actif(), t04)
+            self.assertTrue(callable(t04.actualiser))
+            t04.fermer()
         paiements.assert_not_called()
         self.assertEqual(paiements.mock_calls, [])
 
