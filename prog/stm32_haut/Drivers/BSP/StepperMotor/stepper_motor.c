@@ -50,6 +50,7 @@ Stepper_HandleTypeDef stepper_rotation = HANDLE_INIT(STEPPER_ROTATION_PINS);
 Stepper_HandleTypeDef stepper_height   = HANDLE_INIT(STEPPER_HEIGHT_PINS);
 
 static uint8_t set_ready[3] = { 1U, 0U, 0U };       /* le jeu 0 vient de CubeMX */
+static volatile uint8_t emergency;                  /* 1 = arrêt d'urgence : tout départ est refusé */
 
 /* Configure DIR + STEP d'un jeu (1 ou 2). */
 static HAL_StatusTypeDef set_init(uint8_t set)
@@ -149,8 +150,11 @@ static HAL_StatusTypeDef start_at(Stepper_HandleTypeDef *dev, StepperSens_t sens
     __HAL_TIM_SET_COMPARE(dev->htim, dev->channel, (periode + 1U) / 2U);
     __HAL_TIM_SET_COUNTER(dev->htim, 0U);
 
-    if (HAL_TIM_PWM_Start(dev->htim, dev->channel) != HAL_OK)
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();                                    /* aucun arrêt d'urgence entre le test et le départ */
+    if ((emergency != 0U) || (HAL_TIM_PWM_Start(dev->htim, dev->channel) != HAL_OK))
     {
+        __set_PRIMASK(primask);
         return HAL_ERROR;
     }
 
@@ -158,6 +162,7 @@ static HAL_StatusTypeDef start_at(Stepper_HandleTypeDef *dev, StepperSens_t sens
     dev->ramping = 0U;
     dev->move_active = 0U;
     dev->f_now = freq_hz;
+    __set_PRIMASK(primask);
     return HAL_OK;
 }
 
@@ -254,7 +259,7 @@ HAL_StatusTypeDef Stepper_Move(Stepper_HandleTypeDef *dev, StepperSens_t sens, u
 
 HAL_StatusTypeDef Stepper_Stop(Stepper_HandleTypeDef *dev)
 {
-    if (dev == NULL)
+    if ((dev == NULL) || (dev->set > 2U))
     {
         return HAL_ERROR;
     }
@@ -262,6 +267,10 @@ HAL_StatusTypeDef Stepper_Stop(Stepper_HandleTypeDef *dev)
     dev->running = 0U;
     dev->ramping = 0U;
     dev->move_active = 0U;
+    if (set_ready[dev->set] == 0U)
+    {
+        return HAL_OK;                                  /* timer jamais configuré : rien à arrêter */
+    }
     return HAL_TIM_PWM_Stop(dev->htim, dev->channel);
 }
 
@@ -320,7 +329,7 @@ HAL_StatusTypeDef Stepper_Rotate(Stepper_HandleTypeDef *dev, StepperSens_t sens,
         Stepper_Update(dev);
     }
 
-    return HAL_OK;
+    return (emergency != 0U) ? HAL_ERROR : HAL_OK;
 }
 
 HAL_StatusTypeDef Stepper_RotateUntil(Stepper_HandleTypeDef *dev, StepperSens_t sens, uint32_t freq_hz,
@@ -338,7 +347,7 @@ HAL_StatusTypeDef Stepper_RotateUntil(Stepper_HandleTypeDef *dev, StepperSens_t 
 
     uint32_t t0 = HAL_GetTick();
 
-    while (stop() == 0U)
+    while ((stop() == 0U) && (emergency == 0U))
     {
         Stepper_Update(dev);
 
@@ -349,5 +358,19 @@ HAL_StatusTypeDef Stepper_RotateUntil(Stepper_HandleTypeDef *dev, StepperSens_t 
         }
     }
 
+    if (emergency != 0U)
+    {
+        return HAL_ERROR;                               /* moteur déjà coupé par Stepper_EmergencyStop */
+    }
     return Stepper_Stop(dev);
+}
+
+void Stepper_EmergencyStop(uint8_t on)
+{
+    emergency = on;
+    if (on != 0U)
+    {
+        (void)Stepper_Stop(&stepper_rotation);
+        (void)Stepper_Stop(&stepper_height);
+    }
 }

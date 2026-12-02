@@ -64,4 +64,7 @@ HAL_StatusTypeDef Stepper_Stop(Stepper_HandleTypeDef *dev);
 void              Stepper_Update(Stepper_HandleTypeDef *dev);
 uint8_t           Stepper_IsMoving(const Stepper_HandleTypeDef *dev);
 
+/* Arrêt d'urgence, appelable en interruption. 1 = coupe les deux moteurs et refuse tout mouvement (HAL_ERROR) ; 0 = réarme. */
+void              Stepper_EmergencyStop(uint8_t on);
+
 #endif /* INC_STEPPER_MOTOR_H_ */

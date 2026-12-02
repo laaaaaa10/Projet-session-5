@@ -25,6 +25,10 @@
 #include "parking_high.h"
 #include "stepper_motor.h"
 #include "drive_motor.h"
+#include "esa_can.h"
+#include "esa_noeud.h"
+#include "noeud.h"
+#include "t07_del.h"
 
 /* USER CODE END Includes */
 
@@ -35,7 +39,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#if (ESA_NOEUD != ESA_NOEUD_HAUT)
+#error "Ajouter le symbole ESA_NOEUD=ESA_NOEUD_HAUT dans les réglages du projet (voir le README)"
+#endif
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -44,6 +50,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+CAN_HandleTypeDef hcan1;
+
 I2C_HandleTypeDef hi2c1;
 
 I2S_HandleTypeDef hi2s3;
@@ -60,6 +68,7 @@ TIM_HandleTypeDef htim12;
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_CAN1_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2S3_Init(void);
 static void MX_SPI1_Init(void);
@@ -105,6 +114,7 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_CAN1_Init();
   MX_I2C1_Init();
   MX_I2S3_Init();
   MX_SPI1_Init();
@@ -114,6 +124,11 @@ int main(void)
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
   ParkingHigh_Init(&hi2c1);
+  (void)CanEsa_Init(&hcan1, false);                               /* code de William (T07) : CAN, heartbeat 0x041, DEL du niveau 2 */
+  (void)T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
+  Noeud_Init(HAL_GetTick());
+  uint8_t button_before = 0U;
+  uint8_t test_step = 0U;                                         /* test du bouton bleu : 0 = Home + bras déployé, 1 = voiture posée */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -124,11 +139,27 @@ int main(void)
     
 
     /* USER CODE BEGIN 3 */
-    if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET)   /* test : bouton bleu */
+    uint32_t now = HAL_GetTick();
+    Noeud_Tache(now);                                             /* code de William */
+    T07_Tache(now);
+    CanEsa_Tache(now);
+    ParkingHigh_Process();
+
+    uint8_t button = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET) ? 1U : 0U;
+    if ((button != 0U) && (button_before == 0U) && (ParkingHigh_IsBusy() == 0U))   /* test : appui sur le bouton bleu */
     {
-      ParkingHigh_Home();
-      ParkingHigh_Store(5U);   /* Store = dépôt, Retrieve = récupération ; case 1 à 14 */
+      if (test_step == 0U)
+      {
+        (void)ParkingHigh_PrepareStore();                         /* 1er appui : Home + bras déployé à l'entrée */
+        test_step = 1U;
+      }
+      else
+      {
+        (void)ParkingHigh_Store(5U);                              /* 2e appui : voiture sur le bras -> place 1 à 14 */
+        test_step = 0U;
+      }
     }
+    button_before = button;
 
   }
   /* USER CODE END 3 */
@@ -177,6 +208,43 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief CAN1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_CAN1_Init(void)
+{
+
+  /* USER CODE BEGIN CAN1_Init 0 */
+
+  /* USER CODE END CAN1_Init 0 */
+
+  /* USER CODE BEGIN CAN1_Init 1 */
+
+  /* USER CODE END CAN1_Init 1 */
+  hcan1.Instance = CAN1;
+  hcan1.Init.Prescaler = 6;
+  hcan1.Init.Mode = CAN_MODE_NORMAL;
+  hcan1.Init.SyncJumpWidth = CAN_SJW_1TQ;
+  hcan1.Init.TimeSeg1 = CAN_BS1_11TQ;
+  hcan1.Init.TimeSeg2 = CAN_BS2_2TQ;
+  hcan1.Init.TimeTriggeredMode = DISABLE;
+  hcan1.Init.AutoBusOff = ENABLE;
+  hcan1.Init.AutoWakeUp = DISABLE;
+  hcan1.Init.AutoRetransmission = ENABLE;
+  hcan1.Init.ReceiveFifoLocked = DISABLE;
+  hcan1.Init.TransmitFifoPriority = ENABLE;
+  if (HAL_CAN_Init(&hcan1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN CAN1_Init 2 */
+
+  /* USER CODE END CAN1_Init 2 */
+
 }
 
 /**
@@ -476,24 +544,24 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(CS_I2C_SPI_GPIO_Port, CS_I2C_SPI_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOE, CS_I2C_SPI_Pin|LED_OE_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(OTG_FS_PowerSwitchOn_GPIO_Port, OTG_FS_PowerSwitchOn_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOD, LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
+  HAL_GPIO_WritePin(GPIOD, LED_VERTE_Pin|LED_ORANGE_Pin|LED_ROUGE_Pin|LED_BLEUE_Pin
                           |DIR_ROTATION_Pin|Audio_RST_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(DIR_HEIGHT_GPIO_Port, DIR_HEIGHT_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin : CS_I2C_SPI_Pin */
-  GPIO_InitStruct.Pin = CS_I2C_SPI_Pin;
+  /*Configure GPIO pins : CS_I2C_SPI_Pin LED_OE_Pin */
+  GPIO_InitStruct.Pin = CS_I2C_SPI_Pin|LED_OE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(CS_I2C_SPI_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 
   /*Configure GPIO pin : OTG_FS_PowerSwitchOn_Pin */
   GPIO_InitStruct.Pin = OTG_FS_PowerSwitchOn_Pin;
@@ -530,9 +598,9 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Alternate = GPIO_AF5_SPI2;
   HAL_GPIO_Init(CLK_IN_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : LD4_Pin LD3_Pin LD5_Pin LD6_Pin
+  /*Configure GPIO pins : LED_VERTE_Pin LED_ORANGE_Pin LED_ROUGE_Pin LED_BLEUE_Pin
                            DIR_ROTATION_Pin Audio_RST_Pin */
-  GPIO_InitStruct.Pin = LD4_Pin|LD3_Pin|LD5_Pin|LD6_Pin
+  GPIO_InitStruct.Pin = LED_VERTE_Pin|LED_ORANGE_Pin|LED_ROUGE_Pin|LED_BLEUE_Pin
                           |DIR_ROTATION_Pin|Audio_RST_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;

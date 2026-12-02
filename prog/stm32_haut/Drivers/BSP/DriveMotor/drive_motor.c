@@ -15,6 +15,7 @@
 
 static TIM_HandleTypeDef htim_dc;
 static uint8_t initialised = 0U;
+static volatile uint8_t emergency;      /* 1 = arrêt d'urgence : tout mouvement est refusé */
 
 /* Rapport cyclique (%) sur IN1 et IN2. Un seul des deux à la fois ; 0 / 0 = arrêt. */
 static void set_pwm(uint32_t in1_percent, uint32_t in2_percent)
@@ -68,9 +69,18 @@ HAL_StatusTypeDef DriveMotor_Init(void)
 HAL_StatusTypeDef DriveMotor_Run(DriveMotorSens_t sens, uint8_t duty_percent)
 {
     uint32_t duty = (duty_percent > 100U) ? 100U : duty_percent;
+    uint32_t primask;
 
     if (initialised == 0U)
     {
+        return HAL_ERROR;
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();                                    /* aucun arrêt d'urgence entre le test et le départ */
+    if (emergency != 0U)
+    {
+        __set_PRIMASK(primask);
         return HAL_ERROR;
     }
     if ((uint32_t)sens != 0U)
@@ -81,6 +91,7 @@ HAL_StatusTypeDef DriveMotor_Run(DriveMotorSens_t sens, uint8_t duty_percent)
     {
         set_pwm(0U, duty);
     }
+    __set_PRIMASK(primask);
     return HAL_OK;
 }
 
@@ -96,6 +107,8 @@ HAL_StatusTypeDef DriveMotor_Stop(void)
 
 HAL_StatusTypeDef DriveMotor_Move(DriveMotorSens_t sens, uint8_t duty_percent, uint32_t duration_ms)
 {
+    uint32_t t0;
+
     if ((duty_percent == 0U) || (duration_ms == 0U))
     {
         return HAL_ERROR;
@@ -104,6 +117,23 @@ HAL_StatusTypeDef DriveMotor_Move(DriveMotorSens_t sens, uint8_t duty_percent, u
     {
         return HAL_ERROR;
     }
-    HAL_Delay(duration_ms);
+
+    t0 = HAL_GetTick();
+    while (((uint32_t)(HAL_GetTick() - t0) < duration_ms) && (emergency == 0U))
+    {
+    }
+    if (emergency != 0U)
+    {
+        return HAL_ERROR;                               /* déjà freiné par DriveMotor_EmergencyStop */
+    }
     return DriveMotor_Stop();
+}
+
+void DriveMotor_EmergencyStop(uint8_t on)
+{
+    emergency = on;
+    if ((on != 0U) && (initialised != 0U))
+    {
+        set_pwm(0U, 0U);
+    }
 }

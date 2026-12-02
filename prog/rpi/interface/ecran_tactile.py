@@ -46,9 +46,10 @@ from interface.src.views.ecran_accueil import EcranAccueil                   # n
 from interface.src.views.ecran_depot import EcranDepot                       # noqa: E402
 from interface.src.views.ecran_message import EcranMessage                   # noqa: E402
 from interface.src.views.ecran_recuperation import EcranRecuperation         # noqa: E402
+from interface.src.views.ecran_veille import EcranVeille                     # noqa: E402
 from interface.src.views.styles import STYLE_APP, charger_polices, palette_sombre  # noqa: E402
+from interface.src.views.voile_luminosite import VoileLuminosite             # noqa: E402
 from modules.lecteur_nfc_rfid import lire_arguments                          # noqa: E402
-<<<<<<< HEAD
 
 JOURNAL = logging.getLogger(__name__)
 
@@ -64,10 +65,6 @@ PARCOURS = {
 ROLES_BOUTONS = {"Annuler": "annuler", "Choisir une place": "primaire", "Confirmer le dépôt": "primaire",
                  "J'ai reçu mon billet": "primaire", "OK": "primaire"}
 
-=======
-from interface.src.views.ecran_veille import EcranVeille
-from interface.src.views.voile_luminosite import VoileLuminosite                     # noqa: E402
->>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
 class EcranTactile(QMainWindow):
     """Fenêtre principale : contient les écrans et gère la navigation entre eux."""
@@ -120,7 +117,6 @@ class EcranTactile(QMainWindow):
         self.pile = QStackedWidget()
         for ecran in self.ecrans.values():
             self.pile.addWidget(ecran)
-<<<<<<< HEAD
         self.entete = EnTete()
         self.progression = Progression()
         centre = QWidget()
@@ -132,10 +128,7 @@ class EcranTactile(QMainWindow):
         disposition.addWidget(self.progression)
         disposition.addWidget(self.pile, 1)
         self.setCentralWidget(centre)
-=======
-        self.setCentralWidget(self.pile)
         self.voile = VoileLuminosite(self)       # T01 : luminosité logicielle (par-dessus tout)
->>>>>>> 4317ff93564a91b78651ac9111a9ba5d5a2a8aa6
 
         self.evenements = EvenementsBorne()
         self.controleur = ControleurInterface(self, services, self.evenements)
@@ -148,7 +141,10 @@ class EcranTactile(QMainWindow):
 
     def afficher_ecran(self, nom):
         """Affiche l'écran demandé (une clé de self.ecrans) et son étape."""
+        if self.ecrans[nom] is self.pile.currentWidget():
+            return                                   # même écran : l'étape avancée reste
         self.pile.setCurrentWidget(self.ecrans[nom])
+        self.entete.setVisible(nom != "veille")      # veille : page entièrement noire
         self.progression.afficher(*PARCOURS.get(nom, ((), 0)))
 
     def avancer_etape(self):
@@ -163,8 +159,8 @@ class EcranTactile(QMainWindow):
         """Ouvre la fenêtre sur le T007-2 (écran en 1024 x 600, sinon l'écran principal)."""
         if self.services.erreur_can:
             JOURNAL.error("Bus CAN indisponible : %s", self.services.erreur_can)
-        if self.services.barriere is None:
-            JOURNAL.error("Barrière indisponible : %s", self.services.erreur_barriere)
+        if self.services.entree.barriere is None:
+            JOURNAL.error("Barrière indisponible (T03)")
         ecran = next((e for e in QApplication.screens()
                       if (e.size().width(), e.size().height()) == (LARGEUR_ECRAN, HAUTEUR_ECRAN)),
                      QApplication.primaryScreen())

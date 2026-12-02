@@ -32,4 +32,7 @@ HAL_StatusTypeDef DriveMotor_Stop(void);
  * Aucun retour de position : position = vitesse x durée. */
 HAL_StatusTypeDef DriveMotor_Move(DriveMotorSens_t sens, uint8_t duty_percent, uint32_t duration_ms);
 
+/* Arrêt d'urgence, appelable en interruption. 1 = frein et tout mouvement refusé (HAL_ERROR) ; 0 = réarme. */
+void DriveMotor_EmergencyStop(uint8_t on);
+
 #endif /* INC_DRIVE_MOTOR_H_ */
