@@ -450,7 +450,7 @@ bool Impression_ComposerBillet(const DonneesBillet *d, EscPosTampon *t)
     /* En-tête : logo centré */
     EscPos_Alignement(t, 1);
     EscPos_Image(t, LOGO_ESA, LOGO_ESA_LARGEUR_OCTETS, LOGO_ESA_HAUTEUR);
-    EscPos_Ligne(t, "Eco Stationnement Automatisé");
+    EscPos_Ligne(t, "Eco Stationnement Automatise");
     EscPos_Ligne(t, "Cegep Limoilou");
     EscPos_Ligne(t, "--------------------------------");
 
