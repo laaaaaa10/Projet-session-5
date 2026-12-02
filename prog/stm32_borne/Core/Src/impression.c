@@ -2,6 +2,8 @@
  * @file    impression.c
  * @brief   T05 - Impression des billets (voir impression.h).
  *
+ * Adaptation et intégration : Sedrick Noiseux, 2026-12-02.
+ * Base T05 : Edwin Quito. Ajouts : réponses CAN reprises, verrou et annulation UART.
  * Projet ESA - 243-557 - Automne 2026
  */
 #include "impression.h"
@@ -24,7 +26,9 @@
 #define DELAI_DOUBLON_MS         10000u   /* fenêtre de détection des répétitions */
 #define NB_HISTORIQUE            4u       /* demandes terminées mémorisées      */
 #define TEXTE_TARIF              "Tarif : 0,10 $ / minute"
-#define DELAI_UART_MS            5000u    /* envoi d'un billet avec logo : ~2 s à 9600 bauds */
+/* Sedrick Noiseux : garder une marge avant le délai TOTAL de 5 s du client Pi,
+ * même si l'appariement a déjà pris presque 1 s ; billet actuel ~1,85 s à 9600. */
+#define DELAI_UART_MS            3500u
 
 /* UART de sortie du billet :
  *   huart3 = imprimante (PD8/PB11)
@@ -70,6 +74,13 @@ typedef struct
     volatile bool succes;
 } EnvoiUart;
 
+/* Sedrick Noiseux : une réponse retenue par séquence (768 octets).
+ * Si le bus reste plein, l'état final remplace l'acceptation encore en attente.
+ * Le RPi sait recevoir un résultat final directement ; jamais d'acceptation tardive. */
+typedef struct { bool attente; uint8_t resultat, erreur; } Reponse;
+static Reponse s_reponses[256];
+static uint8_t s_prochaine_reponse;
+static bool s_verrouille;
 static Demande    s_demande;
 static Historique s_historique[NB_HISTORIQUE];
 static uint8_t    s_prochain_historique;
@@ -89,8 +100,26 @@ static uint32_t ecoule_ms(uint32_t depuis)
 /* Envoie IMPRESSION_ETAT (0x230) : DB0 séquence, DB1 résultat, DB2 erreur */
 static void envoyer_etat(uint8_t sequence, uint8_t resultat, uint8_t erreur)
 {
+    Reponse *r = &s_reponses[sequence];
     const uint8_t trame[3] = { sequence, resultat, erreur };
-    CanBorne_Envoyer(CAN_ID_IMPRESSION_ETAT, trame, 3);
+    if (!r->attente && CanBorne_Envoyer(CAN_ID_IMPRESSION_ETAT, trame, 3u)) { return; }
+    *r = (Reponse){true, resultat, erreur};
+}
+
+static void reprendre_reponses(void)
+{
+    /* Parcours équitable et borné ; ne monopolise pas la file partagée avec T07. */
+    uint8_t envoyees = 0u;
+    for (uint16_t i = 0u; i < 256u && envoyees < 4u; i++)
+    {
+        uint8_t seq = s_prochaine_reponse++;
+        Reponse *r = &s_reponses[seq];
+        if (!r->attente) { continue; }
+        uint8_t trame[3] = {seq, r->resultat, r->erreur};
+        if (!CanBorne_Envoyer(CAN_ID_IMPRESSION_ETAT, trame, 3u)) { break; }
+        r->attente = false;
+        envoyees++;
+    }
 }
 
 static bool est_bissextile(uint16_t annee)
@@ -269,20 +298,57 @@ void Impression_Init(void)
     memset(s_historique, 0, sizeof(s_historique));
     memset(&s_uart, 0, sizeof(s_uart));
     s_prochain_historique = 0u;
+    memset(s_reponses, 0, sizeof s_reponses);
+    s_prochaine_reponse = 0u;
+    s_verrouille = false;
 }
 
 bool Impression_EstOccupee(void)
 {
-    return s_uart.en_cours;
+    return s_uart.en_cours || s_demande.active;
+}
+
+/* Sedrick Noiseux : l'abandon UART est synchrone (désactive les IT TX), sans attente
+ * de fin du billet. L'ancien tampon ne peut pas repartir après réarmement. */
+void Impression_Verrouiller(bool verrouiller)
+{
+    s_verrouille = verrouiller;
+    if (!verrouiller) { return; }
+    if (s_demande.active)
+    {
+        envoyer_etat(s_demande.sequence, IMPR_RES_ERREUR, IMPR_ERR_ARRET);
+        if (s_demande.cmd_recue)
+        {
+            ajouter_historique(s_demande.sequence, s_demande.donnees.transaction,
+                               IMPR_RES_ERREUR, IMPR_ERR_ARRET);
+        }
+        s_demande.active = false;
+    }
+    if (s_uart.en_cours)
+    {
+        HAL_UART_AbortTransmit(&UART_BILLET);
+        s_uart.fin = false;
+        terminer_envoi(IMPR_RES_ERREUR, IMPR_ERR_ARRET);
+    }
+}
+
+bool Impression_PeutRearmer(void)
+{
+    return !s_uart.en_cours && !s_demande.active && UART_BILLET.gState == HAL_UART_STATE_READY;
 }
 
 void Impression_TraiterCommandeCAN(const uint8_t *data, uint8_t dlc)
 {
-    if (dlc == 0u)
+    if (data == NULL || dlc == 0u)
     {
         return;   /* pas de séquence : impossible de répondre */
     }
     const uint8_t seq = data[0];
+    if (s_verrouille)
+    {
+        envoyer_etat(seq, IMPR_RES_REFUSEE, IMPR_ERR_ARRET);
+        return;
+    }
 
     if (dlc != 8u)
     {
@@ -349,11 +415,16 @@ void Impression_TraiterCommandeCAN(const uint8_t *data, uint8_t dlc)
 
 void Impression_TraiterDateCAN(const uint8_t *data, uint8_t dlc)
 {
-    if (dlc == 0u)
+    if (data == NULL || dlc == 0u)
     {
         return;
     }
     const uint8_t seq = data[0];
+    if (s_verrouille)
+    {
+        envoyer_etat(seq, IMPR_RES_REFUSEE, IMPR_ERR_ARRET);
+        return;
+    }
 
     if (dlc != 7u)
     {
@@ -399,6 +470,7 @@ void Impression_TraiterDateCAN(const uint8_t *data, uint8_t dlc)
 
 void Impression_Task(void)
 {
+    reprendre_reponses();
     /* 1. Demande incomplète expirée */
     if (s_demande.active && ecoule_ms(s_demande.t_debut_ms) >= DELAI_APPARIEMENT_MS)
     {
@@ -418,12 +490,13 @@ void Impression_Task(void)
             }
             else
             {
+                HAL_UART_AbortTransmit(&UART_BILLET);
                 terminer_envoi(IMPR_RES_ERREUR, IMPR_ERR_UART);
             }
         }
         else if (ecoule_ms(s_uart.t_debut_ms) >= DELAI_UART_MS)
         {
-            HAL_UART_AbortTransmit_IT(&UART_BILLET);
+            HAL_UART_AbortTransmit(&UART_BILLET);
             terminer_envoi(IMPR_RES_ERREUR, IMPR_ERR_DELAI_UART);
         }
     }

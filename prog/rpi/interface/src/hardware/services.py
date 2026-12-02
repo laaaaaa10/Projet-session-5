@@ -20,6 +20,7 @@ et T11. Aucun module n'ouvre son propre bus.
 
  Created on: 26 nov. 2026
       Author: Javier Bolduc
+ Adaptation et intégration : Sedrick Noiseux, 2026-12-02 (heartbeat CAN du Pi).
 """
 
 from tempfile import TemporaryDirectory
@@ -30,6 +31,7 @@ from interface.src.hardware import raccordements
 from modules.billets import creer_gestion_billets
 from modules.depot import creer_gestion_depot
 from modules.eclairage import GestionEclairage
+from modules.heartbeat import EmetteurHeartbeat
 from modules.entree import creer_sequence_entree, demander_etat_ir_entree
 from modules.luminosite import RetroEclairage, creer_gestion_luminosite, demander_synchro
 from modules.radar_presence import RadarPresence
@@ -63,6 +65,8 @@ class Services:
         else:
             self.can = ServiceCAN()
 
+        # Sedrick Noiseux : émis par la boucle applicative existante, aucun 2e bus.
+        self.heartbeat = EmetteurHeartbeat(self.can, etat=self._etat_heartbeat)
         self.modele = ModeleStationnement()
         if simulation:                   # T06 simulé : aucune voiture dans les places
             for numero in range(1, NB_PLACES + 1):
@@ -99,6 +103,7 @@ class Services:
         except Exception as erreur:
             self.erreur_can = str(erreur)
         if not self.erreur_can:
+            self.heartbeat.mettre_a_jour()
             demander_synchro(self.can)       # T01 : le STM32 Borne renvoie sa luminosité
             demander_etat_ir_entree(self.can)  # T03 : le STM32 Haut renvoie l'IR d'entrée
         self.radar.demarrer()                # radar absent : signalé, la borne reste utilisable
@@ -111,9 +116,19 @@ class Services:
 
     def mettre_a_jour(self):
         """Entrée (T03), délais de T11 et fondu de luminosité (T01) : à appeler périodiquement."""
+        self.heartbeat.mettre_a_jour()
         self.entree.mettre_a_jour()          # peut démarrer T11 : avant self.depot
         self.depot.mettre_a_jour()
         self.luminosite.mettre_a_jour()
+
+    def _etat_heartbeat(self):
+        # État applicatif du Pi ; aucun acquittement de défaut distant implicite.
+        from modules.depot import EtapeDepot
+        if self.depot.etape == EtapeDepot.DEFAUT:
+            return 4
+        if self.depot.etape == EtapeDepot.INTERROMPU:
+            return 3
+        return 2 if self.depot.occupe else 1
 
     def arreter(self):
         """Libère le matériel. Le pont T02 doit déjà être arrêté (signal arrete)."""

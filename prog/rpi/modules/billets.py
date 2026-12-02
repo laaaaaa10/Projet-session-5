@@ -34,7 +34,8 @@ ERREURS = {
     0x00: "aucune", 0x01: "DLC invalide", 0x02: "type invalide",
     0x03: "transaction hors plage", 0x04: "place invalide", 0x05: "date invalide",
     0x06: "trame manquante", 0x07: "imprimante occupée", 0x08: "erreur UART",
-    0x09: "délai UART dépassé", 0x0B: "incohérence",
+    # Adaptation et intégration : Sedrick Noiseux, 2026-12-02 (firmware Borne).
+    0x09: "délai UART dépassé", 0x0A: "arrêt verrouillé", 0x0B: "incohérence",
 }
 
 

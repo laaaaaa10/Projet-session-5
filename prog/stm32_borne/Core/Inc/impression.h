@@ -7,6 +7,8 @@
  * à l'imprimante par UART (interruption) et répond au RPi avec
  * IMPRESSION_ETAT (0x230). Protocole CAN ESA v1.6, section 9.
  *
+ * Adaptation et intégration : Sedrick Noiseux, 2026-12-02.
+ * Ajouts au T05 d'Edwin : reprise des réponses CAN et verrou d'arrêt.
  * Projet ESA - 243-557 - Automne 2026
  */
 #ifndef IMPRESSION_H
@@ -38,6 +40,7 @@
 #define IMPR_ERR_OCCUPEE         0x07u   /* une impression est déjà en cours      */
 #define IMPR_ERR_UART            0x08u   /* erreur HAL au démarrage ou pendant    */
 #define IMPR_ERR_DELAI_UART      0x09u   /* envoi UART non terminé à temps        */
+#define IMPR_ERR_ARRET           0x0Au   /* arrêt verrouillé : aucune reprise automatique */
 #define IMPR_ERR_INCOHERENCE     0x0Bu   /* même séquence, contenu différent      */
 
 /* --- Données d'un billet (fournies par le RPi) --------------------------- */
@@ -59,6 +62,10 @@ void Impression_Task(void);   /* délais d'appariement et fin d'envoi UART */
 void Impression_TraiterCommandeCAN(const uint8_t *data, uint8_t dlc);   /* 0x360 */
 void Impression_TraiterDateCAN(const uint8_t *data, uint8_t dlc);       /* 0x361 */
 bool Impression_EstOccupee(void);
+/* Annule l'appariement et l'envoi UART ; ne peut pas retirer du papier déjà imprimé.
+ * false = désactive le verrou seulement, sans relancer l'ancienne demande. */
+void Impression_Verrouiller(bool verrouiller);
+bool Impression_PeutRearmer(void);
 
 /* --- Outils (étapes 2 et 3) ---------------------------------------------- */
 bool Impression_ComposerBillet(const DonneesBillet *d, EscPosTampon *t);

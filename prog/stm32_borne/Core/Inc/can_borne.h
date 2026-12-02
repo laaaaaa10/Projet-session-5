@@ -6,6 +6,9 @@
  * interruption dans une file circulaire, puis lues dans la boucle principale.
  *
  * Projet ESA - 243-557 - Automne 2026
+ * Adaptation et intégration : Sedrick Noiseux, 2026-12-02.
+ * Base : service CAN d'Edwin Quito. Ajouts : files TX/RX, priorité aux arrêts,
+ * validation des trames et diagnostics. Voir INTEGRATION_SEDRICK.md.
  */
 #ifndef CAN_BORNE_H
 #define CAN_BORNE_H
@@ -25,10 +28,24 @@ typedef struct
 /* Configure le filtre, démarre CAN1 et active l'interruption de réception */
 bool CanBorne_Init(CAN_HandleTypeDef *hcan);
 
-/* Envoie une trame de données standard ; false si les 3 boîtes d'émission sont pleines */
+/* Copie la trame dans la file TX. true = prise en charge, PAS un accusé du RPi.
+ * Appeler CanBorne_Task régulièrement ; false = file pleine ou entrée invalide.
+ * Appel depuis la boucle principale seulement (pas depuis une interruption). */
 bool CanBorne_Envoyer(uint16_t id, const uint8_t *data, uint8_t dlc);
+void CanBorne_Task(void);
 
-/* Retire la trame la plus ancienne de la file ; false si la file est vide */
+typedef struct
+{
+    uint32_t rx_perdues;
+    uint32_t rx_invalides;
+    uint32_t tx_refusees;
+    uint32_t tx_erreurs_hal;
+} CanBorne_Stats;
+CanBorne_Stats CanBorne_LireStats(void);
+bool CanBorne_CommunicationBloquee(void);
+
+/* Les arrêts passent avant la file normale et annulent les anciennes commandes.
+ * Sinon retire la trame la plus ancienne ; false si la file est vide. */
 bool CanBorne_Recevoir(TrameCan *trame);
 
 #endif /* CAN_BORNE_H */
