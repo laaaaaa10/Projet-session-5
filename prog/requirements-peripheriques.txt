@@ -1,0 +1,8 @@
+-r requirements-t13.txt
+-r rpi/requirements-qt.txt
+python-can>=4,<5
+pyserial>=3.5,<4
+gpiozero>=2,<3
+lgpio>=0.2,<1
+smbus2>=0.4,<1
+evdev>=1,<2

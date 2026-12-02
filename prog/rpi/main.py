@@ -51,6 +51,10 @@ def main(argv=None, *, dossier_donnees=DOSSIER_ACTIF):
 
 
 if __name__ == "__main__":
+    if "--integration-sans-moteurs" in sys.argv:
+        sys.argv.remove("--integration-sans-moteurs")
+        from outils.essai_peripheriques import main as integration_peripheriques
+        raise SystemExit(integration_peripheriques())
     if "--console" in sys.argv:
         sys.argv.remove("--console")
         raise SystemExit(main())
