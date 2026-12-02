@@ -24,4 +24,4 @@ DELAI_VEILLE_S = 30           # page noire après 30 s sans présence radar ni t
 # Période de mise à jour des modules (T11) et du suivi de l'opération
 PERIODE_SUIVI_MS = 100
 
-SIMULATION = True             # SIMULATION : tout simulé tant que rien n'est branché
+SIMULATION = False            # SIMULATION : tout simulé tant que rien n'est branché
