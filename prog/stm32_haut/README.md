@@ -24,18 +24,18 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 
 | Fonction | Commande CAN de l'équipe | Ce que ça fait |
 |---|---|---|
-| `ParkingHigh_GoToLevel(n)` | ÉLÉVATION DEPLACER (0x100, action 1) | Bras rétracté exigé. Avec une voiture : au-dessus du plancher (capteur dépassé + 3 tours ; si on arrive d'en haut, descend d'abord jusqu'au capteur). Vide : 3 tours sous le capteur. Niveau 0 : au capteur. |
-| `ParkingHigh_Lift()` | ÉLÉVATION SOULEVER (action 3) | Monte jusqu'au capteur du niveau, le dépasse, puis 3 tours. Ensuite : « voiture sur la fourche ». |
-| `ParkingHigh_Lower()` | ÉLÉVATION ABAISSER (action 4) | Descend jusqu'au capteur puis le dépasse. Ensuite : fourche vide. |
-| `ParkingHigh_GoToPosition(p)` | ROTATION DEPLACER (0x110, action 1) | Bras rétracté exigé. Position 0 à 7 en ligne droite, 52 pas par position. |
+| `ParkingHigh_GoToLevel(n)` | ÉLÉVATION DEPLACER (0x100, action 1) | Bras rétracté exigé. Avec une voiture : au-dessus du plancher (capteur dépassé + 1 tour ; si on arrive d'en haut, descend d'abord jusqu'au capteur). Vide : 3 tours sous le capteur. Niveau 0 : descend jusqu'au capteur du bas, puis remonte de 250 demi-pas (toujours : c'est la hauteur de déploiement à l'entrée). |
+| `ParkingHigh_Lift()` | ÉLÉVATION SOULEVER (action 3) | Ramassage : monte jusqu'au capteur du niveau, le dépasse, puis 3 tours. Au niveau 0 (entrée) : monte de 5 tours, pour que la voiture quitte la rampe avant de rétracter. Ensuite : « voiture sur la fourche ». |
+| `ParkingHigh_Lower()` | ÉLÉVATION ABAISSER (action 4) | Dépose : descend jusqu'au capteur, le dépasse, puis 5 tours (la voiture est posée et le plateau est loin du capteur avant de tourner). Ensuite : fourche vide. |
+| `ParkingHigh_GoToPosition(p)` | ROTATION DEPLACER (0x110, action 1) | Bras rétracté exigé. Position 0 à 7 en ligne droite, 51 pas par position. |
 | `ParkingHigh_Extend()` / `ParkingHigh_Retract()` | BRAS DEPLOYER / RETRACTER (0x120, actions 1 / 2) | 4500 ms à 80 %. |
 | `ParkingHigh_Stop()` | ARRET (action 0) et arrêts 0x001 à 0x004 | Voir « Arrêt ». |
-| `ParkingHigh_Home()` | (aucune) | Rétracte le bras, position 0, niveau 0 ; réarme après un arrêt. |
+| `ParkingHigh_Home()` | (aucune) | Rétracte le bras, position 0, niveau 0 (capteur du bas + 250 demi-pas) ; réarme après un arrêt. |
 
 - Codes de refus : 0x01 bras pas rétracté, 0x02 occupé, 0x03 paramètre invalide (comme le simulateur d'Edwin) ; 0x04 pas référencé (Home d'abord), 0x05 plateau perdu (ces deux-là sont à nous : à confirmer avec le protocole v1.6).
 - Hauteurs : la carte sait si la fourche porte une voiture (après soulever = oui, après abaisser = non). C'est ce qui choisit « au-dessus » ou « en dessous » pour `GoToLevel` : rien à changer chez Edwin et Sedrick.
-- Tests au banc (`ParkingHigh_PrepareStore`, `ParkingHigh_Store(place)`, `ParkingHigh_Retrieve(place)`) : ils enchaînent ces commandes, une après l'autre, dans l'ordre de la spec (dépôt : rétracte, niveau, position, déploie, abaisse, rétracte, position 0, niveau 0 ; retrait : niveau, position, déploie, soulève, rétracte, niveau 1, position 0, déploie, abaisse, rétracte, position 0, niveau 0). Mêmes mouvements de moteur que l'ancienne version bloquante, vérifié pas à pas pour les 14 places.
-- À l'entrée, la carte ne peut pas savoir que la voiture est sur la fourche : dans le test, le 2e appui le lui dit. Avec T11 tel quel, c'est son « soulever » à l'entrée qui le dit.
+- Tests au banc (`ParkingHigh_PrepareStore`, `ParkingHigh_Store(place)`, `ParkingHigh_Retrieve(place)`) : ils enchaînent ces commandes, une après l'autre, dans l'ordre de la spec (dépôt : soulève de 5 tours, rétracte, niveau, position, déploie, abaisse, rétracte, position 0, niveau 0 ; retrait : niveau, position, déploie, soulève, rétracte, niveau 1, position 0, déploie, abaisse, rétracte, position 0, niveau 0). Mêmes mouvements de moteur que l'ancienne version bloquante, sauf au niveau 0 (2 déc. : 250 demi-pas au-dessus du capteur du bas, puis 5 tours avant de rétracter avec la voiture).
+- À l'entrée, c'est « soulever » (5 tours) qui dit à la carte que la voiture est sur la fourche : `Store` commence par là, comme T11 (déployer, soulever, rétracter).
 
 ## Arrêt (ParkingHigh_Stop)
 - Appelable en interruption. Coupe tout de suite les deux moteurs pas-à-pas et freine le bras (`Stepper_EmergencyStop(1U)`, `DriveMotor_EmergencyStop(1U)`). Au tour suivant, `ParkingHigh_Process()` note RES_INTERROMPUE et abandonne le test en cours.
@@ -48,8 +48,9 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 - 0x001 à 0x004 : `ParkingHigh_Stop()`.
 
 ## Plateau et ascenseur
-- Les valeurs qui changent sont écrites directement dans les appels : vitesses (334 Hz ascenseur, 400 Hz plateau, 80 % bras) dans `run_phase`, pas et durées (1200, 52, 4500) dans les appels `add_phase`, timeout des capteurs (120000 ms) dans `run_phase`.
+- Les valeurs qui changent sont écrites directement dans les appels : vitesses (334 Hz ascenseur avec rampe, 60 Hz plateau constant sans rampe, 80 % bras) dans `run_phase`, pas et durées (400 = 1 tour, 1200 = 3 tours, 2000 = 5 tours, 51 par position, 4500 ms) dans les appels `add_phase` / `plan_above`, timeout des capteurs (120000 ms) dans `run_phase`.
 - Ascenseur en demi-pas, `STEPPER_ANTIHORAIRE` = monte. 3 tours = 1200 demi-pas (moteur 1,8°).
+- Plateau : vitesse constante du début à la fin (`Stepper_MoveConstant`, aucune rampe ni accélération) : le plateau n'a aucun repère, donc aucun risque de sauter des pas dans une accélération. Lent = plus de force. Minimum environ 16 Hz (timer 16 bits à 1 MHz).
 - Plateau (le bras tourne avec) : `STEPPER_ANTIHORAIRE` = 0 -> 1 -> 7, `STEPPER_HORAIRE` = retour. Jamais de passage direct 7 <-> 0, jamais un tour complet (fils du bras). Avant la mise sous tension : plateau aligné à la main sur la position 0.
 - Bras = fourche : `DRIVEMOTOR_HORAIRE` = déploie, `DRIVEMOTOR_ANTIHORAIRE` = rétracte, 4500 ms à 80 % (estimé).
 - `Stepper_Rotate` / `Stepper_RotateUntil` / `DriveMotor_Move` (bloquantes) restent dans les pilotes pour tes essais moteur par moteur ; parking_high ne s'en sert plus.
@@ -89,8 +90,9 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 | 2 | PA2 (TIM5 CH3) | PB7 | rotation : STEP sur P11 pin 2, DIR sur P9 pin 2, en direct |
 
 - P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Broches mortes connues : PB1, PD2, PB14, PC8, PB5 (soupçonnée). Autres broches libres : P9 = PC11 / PA15 (pins 3 et 4), P13 pin 4 = PD14, à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
+- Nombre de pas exact : chaque impulsion de STEP est comptée en interruption (fin d'impulsion, TIM3 = hauteur, TIM5 = rotation) et le moteur s'arrête pile au bon nombre, quelle que soit la vitesse de la boucle. `TIM3_IRQHandler`, `TIM5_IRQHandler` et `TIM8_BRK_TIM12_IRQHandler` sont dans stepper_motor.c : ne pas activer ces interruptions dans CubeMX (doublon à la compilation). Secours : si l'interruption ne venait jamais, le mouvement s'arrête au temps prévu + 1 s.
 - Rampe : `STEPPER_START_HZ` (60) et `STEPPER_RAMP_MS` (800), en haut du .c. Si un moteur cale : baisser la fréquence demandée ou `STEPPER_START_HZ`, ou allonger `STEPPER_RAMP_MS`.
-- Drive PCB-01 : pas de potentiomètre de courant (Vref fixe, le courant est fixé par le moteur, environ 0,35 A). Les interrupteurs S1 (MODE0 à MODE2) changent seulement la taille du micropas, pas le couple : si on les change, refaire le nombre de pas par tour et les Hz.
+- Drive PCB-01 : pas de potentiomètre de courant (Vref fixe, le courant est fixé par le moteur, environ 0,35 A). Les interrupteurs S1 (MODE0 à MODE2) choisissent le micropas ; le code ne peut pas le changer. Comme le courant est limité par le moteur (pas par le drive), en demi-pas un pas sur deux n'a qu'une bobine alimentée : c'est le pas le plus faible. En pas entier (S1 tout ouvert), les deux bobines sont toujours alimentées : environ 40 % de force en plus sur ce pas faible. Il faut alors diviser par 2 les pas (400 -> 200 par tour) et les Hz (même vitesse) ; 51 par position ne se divise pas par 2 : remesurer (25 ou 26).
 - Un moteur qui manque de force : regarder la DEL D1 du PCB-01 (protection de surintensité) et la tension d'alimentation sous charge.
 
 ## Moteur DC du bras (drive_motor.c) : module L298N, canal A

@@ -153,10 +153,15 @@ int main(void)
         (void)ParkingHigh_PrepareStore();                         /* 1er appui : Home + bras déployé à l'entrée */
         test_step = 1U;
       }
+      else if (test_step == 1U)
+      {
+        (void)ParkingHigh_Store(6U);                              /* 2e appui : voiture sur le bras -> place 1 à 14 */
+        test_step = 2U;
+      }
       else
       {
-        (void)ParkingHigh_Store(5U);                              /* 2e appui : voiture sur le bras -> place 1 à 14 */
-        test_step = 0U;
+        (void)ParkingHigh_Retrieve(3U);
+        test_step = 0U;                                         /* 3e appui : récupérer la voiture de la place 1 à 14 */
       }
     }
     button_before = button;
