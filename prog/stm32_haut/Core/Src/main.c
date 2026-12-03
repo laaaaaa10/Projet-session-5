@@ -29,6 +29,7 @@
 #include "esa_noeud.h"
 #include "noeud.h"
 #include "t07_del.h"
+#include "parking_high_can.h"
 
 /* USER CODE END Includes */
 
@@ -127,6 +128,7 @@ int main(void)
   (void)CanEsa_Init(&hcan1, false);                               /* code de William (T07) : CAN, heartbeat 0x041, DEL du niveau 2 */
   (void)T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
   Noeud_Init(HAL_GetTick());
+  ParkingHighCan_Init();                                          /* T08 à T10 par CAN : commandes 0x100 / 0x110 / 0x120, arrêts, réarmement */
   uint8_t button_before = 0U;
   uint8_t test_step = 0U;                                         /* test du bouton bleu : 0 = Home + bras déployé, 1 = voiture posée */
   /* USER CODE END 2 */
@@ -144,6 +146,7 @@ int main(void)
     T07_Tache(now);
     CanEsa_Tache(now);
     ParkingHigh_Process();
+    ParkingHighCan_Task();
 
     uint8_t button = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET) ? 1U : 0U;
     if ((button != 0U) && (button_before == 0U) && (ParkingHigh_IsBusy() == 0U))   /* test : appui sur le bouton bleu */
