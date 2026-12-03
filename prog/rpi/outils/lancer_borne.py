@@ -38,17 +38,17 @@ def configuration():
     return environnement
 
 
-def entree_bureau(racine=RACINE):
+def entree_bureau(racine=RACINE, *, persistant=False):
     # Chemins usuels du projet ; refus explicite des caractères qui demanderaient
     # deux niveaux d'échappement .desktop, jamais substitution dans un shell.
-    chemin = str(racine / 'esa-pi')
+    chemin = str(racine / ('esa-borne' if persistant else 'esa-pi'))
     if any(c in chemin for c in '\\"`$%\n\r='):
         raise ValueError('Chemin incompatible avec le lanceur .desktop')
     return ('[Desktop Entry]\nType=Application\nName=ESA — intégration sans moteurs\n'
             f'Exec="{chemin}" --session --operateur\nTerminal=false\n{MARQUE}\n')
 
 
-def installer(*, retirer=False):
+def installer(*, retirer=False, persistant=False):
     base = configuration_base()
     fichier = base.parent / 'autostart' / 'esa-pi-integration.desktop'
     if fichier.exists() and MARQUE not in fichier.read_text():
@@ -58,7 +58,7 @@ def installer(*, retirer=False):
             fichier.unlink()
         print('Démarrage automatique ESA désactivé ; configuration conservée.')
         return
-    texte = entree_bureau()
+    texte = entree_bureau(persistant=persistant)
     base.mkdir(parents=True, exist_ok=True)
     config = base / 'pi-mqtt.json'
     if not config.exists():
@@ -68,7 +68,8 @@ def installer(*, retirer=False):
     fichier.parent.mkdir(parents=True, exist_ok=True)
     fichier.write_text(texte)
     print(f'Démarrage de session installé : {fichier}')
-    print('Profil sans moteurs, données de test neuves, HORS_SERVICE, aucun mouvement au lancement.')
+    print('Profil sans moteurs, données persistantes, démarrage hors service.' if persistant else
+          'Profil sans moteurs, données de test neuves, HORS_SERVICE, aucun mouvement au lancement.')
     print('Actif à la prochaine ouverture de session graphique ; auto-login non modifié.')
 
 
@@ -92,11 +93,12 @@ def main(argv=None):
     choix.add_argument('--installer-demarrage', action='store_true')
     choix.add_argument('--retirer-demarrage', action='store_true')
     parser.add_argument('--session', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--persistant', action='store_true')
     args, suite = parser.parse_known_args(argv)
     if args.installer_demarrage or args.retirer_demarrage:
         if suite:
             parser.error('Aucun argument de banc attendu pour l’installation')
-        installer(retirer=args.retirer_demarrage)
+        installer(retirer=args.retirer_demarrage, persistant=args.persistant)
         return 0
     env = configuration()
     # SSH depuis le même utilisateur : utiliser la session Wayland locale observée.
@@ -116,7 +118,7 @@ def main(argv=None):
             print('Ce profil ESA est déjà lancé pour cet utilisateur.', file=sys.stderr)
             return 1
         commande = [sys.executable, '-B', str(RACINE / 'prog/rpi/main.py'),
-                    '--integration-sans-moteurs', *suite]
+                    '--integration-sans-moteurs', *(['--persistant'] if args.persistant else []), *suite]
         if args.session:
             dossier = Path.home() / 'esa-essais'
             dossier.mkdir(exist_ok=True)
