@@ -390,6 +390,20 @@ class TestsParcoursQtRetrait(unittest.TestCase):
         self.assertEqual(self.can.envoyees, avant)
         self.assertEqual(self.t04.nombre_clotures, 0)
         self.assertFalse(self.f.ecran_recuperation.bouton_annuler.isEnabled())
+        ecran = self.f.ecran_recuperation
+        self.assertEqual(ecran.titre.text(), 'Retrait interrompu')
+        self.assertFalse(ecran.embleme._minuterie.isActive())
+        self.assertFalse(ecran.pastille.isHidden())  # paiement conservé après arrêt
+
+    def test_paiement_incertain_affiche_arret_sans_annoncer_un_paiement_accepte(self):
+        self.ouvrir(); identifiant = self.confirmer()
+        self.f.controleur.retrait_modifie(VueRetrait(
+            identifiant, 123456, 'INCERTAIN', 'Résultat du paiement à vérifier'))
+        ecran = self.f.ecran_recuperation
+        self.assertEqual(ecran.titre.text(), 'Retrait interrompu')
+        self.assertFalse(ecran.embleme._minuterie.isActive())
+        self.assertTrue(ecran.pastille.isHidden())
+        self.assertFalse(ecran.bouton_annuler.isEnabled())
 
     def test_annulation_attend_confirmation_et_ignore_ancienne_vue(self):
         self.ouvrir(); identifiant = self.confirmer()

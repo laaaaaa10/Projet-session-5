@@ -100,6 +100,7 @@ class GestionRetrait:
         self.id_demande = self.transaction_id = self.place = None
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
+        self._absence_place_observee = self._prise_terminee = False
         self._limite_place = self._limite_sortie = None
         self.etape, self.derniere_erreur = EtapeRetrait.INACTIF, ""
         self.autoriser_nouvelles(False)
@@ -162,6 +163,7 @@ class GestionRetrait:
         self.id_demande, self.transaction_id, self.place = id_demande, ligne['numero'], ligne['place']
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
+        self._absence_place_observee = self._prise_terminee = False
         self._limite_place = self._limite_sortie = None
         self._niveau = self._angle = self._bras = None
         self.derniere_erreur = ""
@@ -407,6 +409,7 @@ class GestionRetrait:
                 self._bras = d[2]
             self._cmd = None
             if c.marque == 'place':
+                self._prise_terminee = True
                 self.etape = EtapeRetrait.ATTENTE_PLACE
                 self._limite_place = recu_a + self.delai_ir
             elif c.marque == 'sortie' and not self.sortie_operateur:
@@ -461,7 +464,13 @@ class GestionRetrait:
                     if not present and changement:
                         if not self._prise_ouverte:
                             raise ValueError("Disparition du véhicule avant la prise")
-                        self.place_liberee = True
+                        # Adaptation et intégration : Sedrick Noiseux.
+                        # Pendant le soulèvement et la rétraction, la voiture
+                        # peut recouper le faisceau. Cette absence est encore
+                        # une observation, pas la validation de la prise.
+                        self._absence_place_observee = True
+                    elif present:
+                        self._absence_place_observee = False
                 elif capteur == 'sortie':
                     if present and not self._sortie_ouverte:
                         raise ValueError("Obstacle sur la rampe avant restitution")
@@ -492,7 +501,18 @@ class GestionRetrait:
         if not self._en_progression or self._cmd is not None:
             return
         if self.etape == EtapeRetrait.ATTENTE_PLACE and not self.place_liberee:
-            return
+            p = self._places.get(self.place)
+            # Valider après traitement de tout le lot CAN : un retour de
+            # présence dans le même lot doit encore empêcher le transport.
+            if (not self._prise_terminee or self._bras != 1
+                    or not self._absence_place_observee or p is None
+                    or p[0] is not False
+                    or not 0 <= self.horloge() - p[1] <= self.delai_surveillance):
+                return
+            self.place_liberee = True
+            self._limite_place = None
+            if not self._enregistrer():
+                return
         probleme = self._controle_securite()
         if probleme or self.arbitre.bloque:
             self._defaut(probleme or self.arbitre.raison)
@@ -562,6 +582,8 @@ class GestionRetrait:
         try:
             details = json.dumps({"place_liberee": self.place_liberee, "arrivee_sortie": self.arrivee_sortie,
                                   "depart_confirme": self.depart_confirme, "erreur": self.derniere_erreur,
+                                  "absence_place_observee": self._absence_place_observee,
+                                  "prise_terminee": self._prise_terminee,
                                   "sequence": None if self._cmd is None else self._cmd.sequence})
             with self.db:
                 self.db.execute("UPDATE retraits SET etape=?, details=? WHERE id=?",

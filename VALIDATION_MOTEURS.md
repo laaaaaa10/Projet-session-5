@@ -3,6 +3,41 @@
 Adaptation et intégration : Sedrick Noiseux.
 Base : version sans moteurs `9ecd76b` réunie avec le firmware CAN de Javier `dce7fdf`.
 
+## Correctif IR pendant la prise
+
+**263 tests et 19 sous-tests réussis**, aucun test ignoré, sur 15 fichiers concernés.
+Cette validation ciblée ne remplace pas le décompte historique des autres versions.
+Les fichiers Qt sont exécutés dans des processus distincts, avec Mosquitto local
+et les doubles CAN explicites, sans liaison à la maquette.
+
+| Tests (préfixe `prog/tests/`) | Résultat |
+| --- | --- |
+| `test_t12_prise_ir.py test_t12_retrait.py test_t12_lecture_ir.py` | 89 tests, 6 sous-tests |
+| `test_t12_raccordement.py` | 24 tests |
+| `test_moteurs_reels.py` | 13 tests, 4 sous-tests |
+| `test_borne_moteurs.py` | 4 tests |
+| `test_borne_persistante.py` | 17 tests |
+| `test_t12_service_integration.py test_t12_service_qt.py` | 46 tests |
+| `test_t12_integration_paiement_reel.py test_t12_paiement_mqtt.py` | 22 tests |
+| `test_t12_peripheriques.py` | 17 tests, 9 sous-tests |
+| `test_interface_graphique.py test_t12_cadence_can.py test_resolution_sortie_operateur.py` | 31 tests |
+
+Avant correction, le même message que sur la photo a été reproduit avec un
+soulèvement accepté mais non terminé : absent → place déclarée libérée → présent
+→ défaut. Après correction, les oscillations pendant la prise n'autorisent aucun
+transport ; la rétraction terminée et l'absence récente sont toutes deux requises.
+
+Les régressions vérifient également une voiture encore présente après rétraction,
+une absence périmée, une fin sans ACK, la présence reçue dans le même lot que la fin,
+une réapparition après prise validée et un changement connu seulement par snapshot.
+L'arrêt conserve son affichage de paiement accepté, sans roue d'attente ni annonce
+d'arrivée ; un paiement incertain n'affiche pas ce badge.
+
+La mise à jour ne débloque ni ne clôture automatiquement l'essai réel déjà payé.
+**Validation matérielle à faire après résolution de cet essai** ; son journal CAN
+reste nécessaire pour corréler l'arrêt au mouvement exact. Guide et sources :
+[CORRECTIF_PRISE_IR.md](CORRECTIF_PRISE_IR.md).
+
 ## Intégration du nouveau code Javier `4f8b448`
 
 **710 tests et 178 sous-tests réussis**, aucun test ignoré. Les 48 fichiers de test
