@@ -3,6 +3,26 @@
 Adaptation et intégration : Sedrick Noiseux.
 Base : version sans moteurs `9ecd76b` réunie avec le firmware CAN de Javier `dce7fdf`.
 
+## Clôture après récupération manuelle d'un véhicule
+
+**60 tests réussis**, sans test ignoré, sur les outils de résolution et T04.
+Le nouveau mode explicite `--retrait-manuel` traite un retrait payé interrompu
+après confirmation de récupération physique par l'opérateur, même si les anciens
+indicateurs IR sont faux après un redémarrage. Il les conserve dans l'historique.
+
+Validation : `test_resolution_sortie_operateur.py`,
+`test_resolution_retrait_manuel.py`, `test_t04_facturation.py`.
+Les 59 tests initiaux ont réussi, puis le test de l'invocation CLI complète a
+réussi séparément. Les tests utilisent les vrais propriétaires T02/T04 et des
+fichiers synthétiques : clôture unique, comptes/débits/service inchangés, sauvegarde,
+refus des paiements incertains ou mal corrélés, refus si application ouverte,
+reprise explicite après coupure, conservation des mesures et libération logique.
+
+L'essai réel 355883, place 2, reste à clôturer sur le Pi avec les preuves réelles.
+La voiture retirée et la fourche vide ont été confirmées par Sedrick.
+Aucune commande moteur n'est émise par cet outil ; le référencement reste distinct.
+Voir [RETRAIT_MANUEL_APRES_INTERRUPTION.md](RETRAIT_MANUEL_APRES_INTERRUPTION.md).
+
 ## Correctif IR pendant la prise
 
 **263 tests et 19 sous-tests réussis**, aucun test ignoré, sur 15 fichiers concernés.

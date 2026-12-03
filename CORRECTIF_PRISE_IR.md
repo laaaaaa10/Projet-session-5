@@ -49,8 +49,10 @@ Pour l'essai en cours : garder le même billet et relever le dernier retrait
 dans `mecanique.sqlite3` ainsi que les commandes CAN précédant l'arrêt. Ne pas
 recommencer un paiement ni demander un Home avec la voiture encore sur la fourche.
 La remise en état de cet essai se traite selon la position réelle et son journal.
-L'ancien outil `resoudre_sortie_operateur` traite un autre défaut : ne pas
-l'utiliser pour contourner cet arrêt pendant la prise.
+Sans option supplémentaire, `resoudre_sortie_operateur` traite uniquement l'ancien
+délai de sortie. Son mode explicite de clôture après récupération manuelle est
+décrit dans [RETRAIT_MANUEL_APRES_INTERRUPTION.md](RETRAIT_MANUEL_APRES_INTERRUPTION.md).
+Il exige le véhicule retiré, la place et la fourche vides, et les preuves de paiement.
 
 ## PC — préparer la branche
 

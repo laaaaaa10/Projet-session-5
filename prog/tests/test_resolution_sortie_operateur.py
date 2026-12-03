@@ -16,11 +16,13 @@ from modules.stationnement import ModeleStationnement, EtatPlace, Presence
 from outils.resoudre_sortie_operateur import resoudre, ERREUR_ATTENDUE, RESOLUTION
 
 
-class TestsResolutionSortie(BancT04):
+class BancResolution(BancT04):
+    place = 5
+
     def setUp(self):
         super().setUp()
         self.donnees = self.racine / 'comptes'
-        self.numero = self.deposer(place=5)
+        self.numero = self.deposer(place=self.place)
         self.h.avancer(65)
         self.demande = GestionDemandeRetrait(self.t04, self.donnees / 'demandes.sqlite3')
         self.demande.autoriser_nouvelles(True)
@@ -38,16 +40,16 @@ class TestsResolutionSortie(BancT04):
         with closing(sqlite3.connect(self.donnees / 'mecanique.sqlite3')) as db, db:
             db.execute('CREATE TABLE retraits (id TEXT PRIMARY KEY, transaction_id INTEGER NOT NULL, '
                        'place INTEGER NOT NULL, etape TEXT NOT NULL, details TEXT NOT NULL)')
-            db.execute("INSERT INTO retraits VALUES (?, ?, 5, 'DEFAUT', ?)",
-                       (self.id, self.numero, json.dumps(self.details)))
+            db.execute("INSERT INTO retraits VALUES (?, ?, ?, 'DEFAUT', ?)",
+                       (self.id, self.numero, self.place, json.dumps(self.details)))
         with closing(sqlite3.connect(self.donnees / 'service.sqlite3')) as db, db:
             db.execute('CREATE TABLE service (etat TEXT)')
             db.execute("INSERT INTO service VALUES ('ARRET_VERROUILLE')")
         lib = LiberationPlace(ModeleStationnement(), None, self.donnees / 'liberations.sqlite3')
         lib.fermer()
         j = JournalEntrees(self.donnees)
-        j.noter(dict(type='DEPOT_PREPARE', numero=self.numero, place=5))
-        j.noter(dict(type='DEPOT_TERMINE', numero=self.numero, place=5))
+        j.noter(dict(type='DEPOT_PREPARE', numero=self.numero, place=self.place))
+        j.noter(dict(type='DEPOT_TERMINE', numero=self.numero, place=self.place))
         j.initialisation_terminee()
         j.fermer()
 
@@ -59,9 +61,11 @@ class TestsResolutionSortie(BancT04):
             return db.execute(requete).fetchall()
 
     def appliquer(self, **kw):
-        return resoudre(self.donnees, self.numero, 5, appliquer=True,
+        return resoudre(self.donnees, self.numero, self.place, appliquer=True,
                         sortie_manuelle_confirmee=True, **kw)
 
+
+class TestsResolutionSortie(BancResolution):
     def test_diagnostic_necrit_pas(self):
         avant = self.empreintes()
         resultat = resoudre(self.donnees, self.numero, 5)
