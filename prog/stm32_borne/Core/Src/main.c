@@ -22,6 +22,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+/* Adaptation et intégration : Sedrick Noiseux, 2026-12-02.
+ * Base T01/T05 : Edwin Quito ; DEL T07 : William MacDonald.
+ * Voir INTEGRATION_SEDRICK.md pour les contributions et les essais. */
+#include "noeud_borne.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -81,18 +85,7 @@ void MX_USB_HOST_Process(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
-/* Envoie un message texte vers la console de débogage (USART2 → PuTTY).
- * Si un billet est en cours d'envoi sur USART2 (essais sans imprimante),
- * on attend la fin de l'envoi (max 500 ms) pour ne pas perdre le message. */
-static void debug(const char *texte)
-{
-    uint32_t t0 = HAL_GetTick();
-    while (huart2.gState != HAL_UART_STATE_READY && (HAL_GetTick() - t0) < 3000u)
-    {
-    }
-    HAL_UART_Transmit(&huart2, (const uint8_t *)texte, strlen(texte), 100);
-}
+/* Aucun scénario de faux RPi ni trace UART bloquante dans la boucle intégrée. */
 /* USER CODE END 0 */
 
 /**
@@ -133,20 +126,11 @@ int main(void)
   MX_USART2_UART_Init();
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
+  /* Intégration Sedrick Noiseux : un seul CAN, T01 + T05 + T07 + supervision. */
   Impression_Init();
-  /* Démarrage du service CAN (mode loopback pour les essais sans RPi) */
-  if (CanBorne_Init(&hcan1))
-  {
-      debug("\r\nCAN pret (loopback). Appuyer sur le bouton bleu.\r\n");
-  }
-  else
-  {
-      debug("\r\nERREUR : initialisation CAN\r\n");
-  }
-  /* T01 : mesure de luminosité (ADC1_IN15 / PC5) */
-    Luminosite_Init();
-
-
+  Luminosite_Init();
+  if (!CanBorne_Init(&hcan1)) { Error_Handler(); }
+  NoeudBorne_Init(&hspi1);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -157,136 +141,7 @@ int main(void)
     MX_USB_HOST_Process();
 
     /* USER CODE BEGIN 3 */
-
-    /* 1) Bouton bleu : chaque appui simule le RPi avec un scénario de test */
-        static GPIO_PinState bouton_avant = GPIO_PIN_RESET;
-        static uint8_t scenario = 0;
-        static uint8_t sequence = 0;
-        static uint8_t derniere_cmd[8];    /* paire du scénario 1, pour la répétition */
-        static uint8_t derniere_date[7];
-        static bool paire2_a_envoyer = false;   /* scénario 7 : 2e demande différée */
-
-        GPIO_PinState bouton = HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin);
-        if (bouton == GPIO_PIN_SET && bouton_avant == GPIO_PIN_RESET)   /* front montant */
-        {
-            sequence++;   /* nouvelle séquence à chaque demande, comme le ferait le RPi */
-
-            /* Transaction 123456 (40 E2 01 00), place 12 = E2.5 ; 2026-11-19 13:45:07 */
-            uint8_t cmd[8]  = { sequence, 0x01, 0x40, 0xE2, 0x01, 0x00, 12, 0x00 };
-            uint8_t date[7] = { sequence, 26, 11, 19, 13, 45, 7 };
-
-            switch (scenario)
-            {
-                case 0:
-                    debug("\r\n=== Scenario 1 : paire valide ===\r\n");
-                    memcpy(derniere_cmd, cmd, 8);
-                    memcpy(derniere_date, date, 7);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    break;
-                case 1:
-                    debug("\r\n=== Scenario 2 : repetition du scenario 1 (pas de 2e billet) ===\r\n");
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, derniere_cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, derniere_date, 7);
-                    break;
-                case 2:
-                    debug("\r\n=== Scenario 3 : 0x361 manquante ===\r\n");
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    break;
-                case 3:
-                    debug("\r\n=== Scenario 4 : sequences differentes ===\r\n");
-                    date[0] = (uint8_t)(sequence + 100u);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    break;
-                case 4:
-                    debug("\r\n=== Scenario 5 : place invalide (15) ===\r\n");
-                    cmd[6] = 15;
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    break;
-                case 5:
-                    debug("\r\n=== Scenario 6 : date invalide (30 fevrier) ===\r\n");
-                    date[2] = 2;
-                    date[3] = 30;
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    break;
-                case 6:
-                    debug("\r\n=== Scenario 7 : imprimante occupee ===\r\n");
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    paire2_a_envoyer = true;   /* envoyée dès que l'impression a commencé */
-                    break;
-                default:
-                    debug("\r\n=== Scenario 8 : repetition pendant l'envoi ===\r\n");
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date, 7);
-                    CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd, 8);   /* répétée */
-                    break;
-            }
-            scenario = (uint8_t)((scenario + 1u) % 8u);
-        }
-        bouton_avant = bouton;
-    /* 2) Lecture des trames reçues et répartition vers les modules */
-    TrameCan trame;
-    while (CanBorne_Recevoir(&trame))
-    {
-        /* Affichage de la trame en hexadécimal dans PuTTY */
-        char texte[80];
-        int n = snprintf(texte, sizeof(texte), "Recu ID 0x%03X DLC %u :",
-                         trame.id, trame.dlc);
-        for (uint8_t i = 0; i < trame.dlc; i++)
-        {
-            n += snprintf(&texte[n], sizeof(texte) - n, " %02X", trame.data[i]);
-        }
-        snprintf(&texte[n], sizeof(texte) - n, "\r\n");
-        debug(texte);
-
-        if (trame.id == CAN_ID_IMPRESSION_CMD)
-        {
-            Impression_TraiterCommandeCAN(trame.data, trame.dlc);
-        }
-        else if (trame.id == CAN_ID_IMPRESSION_DATE)
-        {
-            Impression_TraiterDateCAN(trame.data, trame.dlc);
-        }
-        else if (trame.id == CAN_ID_SYNCHRO_CMD)
-        {
-             /* T01 : la RPi demande l'état des capteurs → renvoyer 0x320 */
-             Luminosite_TraiterSynchroCAN(trame.data, trame.dlc);
-        }
-        /* 0x230 : notre propre réponse, reçue grâce au loopback (affichage seulement) */
-    }
-
-    /* 3) Délai d'appariement de T05 */
-    Impression_Task();
-    /* T01 : mesure toutes les 500 ms + envoi 0x320 si nécessaire */
-    Luminosite_Task();
-    /* T01 : trace de la luminosité toutes les 2 s (essai sur banc) */
-    static uint32_t t_trace_lum = 0u;
-    if ((HAL_GetTick() - t_trace_lum) >= 2000u)
-    {
-        char txt_lum[64];
-        t_trace_lum = HAL_GetTick();
-        snprintf(txt_lum, sizeof(txt_lum), "Lum ADC=%u valide=%u erreurs=%lu\r\n",
-                 Luminosite_LireADC(),
-                 (unsigned)Luminosite_MesureValide(),
-                 (unsigned long)Luminosite_NbErreurs());
-        debug(txt_lum);
-    }
-
-    /* Scénario 7 : 2e demande envoyée PENDANT l'impression de la 1re */
-    if (paire2_a_envoyer && Impression_EstOccupee())
-    {
-        paire2_a_envoyer = false;
-        sequence++;
-        /* Transaction 123457 (41 E2 01 00), place 3 */
-        uint8_t cmd2[8]  = { sequence, 0x01, 0x41, 0xE2, 0x01, 0x00, 3, 0x00 };
-        uint8_t date2[7] = { sequence, 26, 11, 19, 13, 45, 8 };
-        CanBorne_Envoyer(CAN_ID_IMPRESSION_CMD, cmd2, 8);
-        CanBorne_Envoyer(CAN_ID_IMPRESSION_DATE, date2, 7);
-    }
+    NoeudBorne_Task();
   }
   /* USER CODE END 3 */
 }
@@ -410,11 +265,11 @@ static void MX_CAN1_Init(void)
   hcan1.Init.TimeSeg1 = CAN_BS1_11TQ;
   hcan1.Init.TimeSeg2 = CAN_BS2_2TQ;
   hcan1.Init.TimeTriggeredMode = DISABLE;
-  hcan1.Init.AutoBusOff = DISABLE;
+  hcan1.Init.AutoBusOff = ENABLE;
   hcan1.Init.AutoWakeUp = DISABLE;
-  hcan1.Init.AutoRetransmission = DISABLE;
+  hcan1.Init.AutoRetransmission = ENABLE;
   hcan1.Init.ReceiveFifoLocked = DISABLE;
-  hcan1.Init.TransmitFifoPriority = DISABLE;
+  hcan1.Init.TransmitFifoPriority = ENABLE;
   if (HAL_CAN_Init(&hcan1) != HAL_OK)
   {
     Error_Handler();
@@ -516,7 +371,7 @@ static void MX_SPI1_Init(void)
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
   hspi1.Init.NSS = SPI_NSS_SOFT;
-  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
@@ -618,7 +473,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(CS_I2C_SPI_GPIO_Port, CS_I2C_SPI_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(CS_I2C_SPI_GPIO_Port, CS_I2C_SPI_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(OTG_FS_PowerSwitchOn_GPIO_Port, OTG_FS_PowerSwitchOn_Pin, GPIO_PIN_SET);
