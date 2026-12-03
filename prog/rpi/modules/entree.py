@@ -3,10 +3,11 @@ entree.py - T03 (RPi) : séquence d'entrée d'un véhicule à la borne.
 
 Relie la confirmation du billet (T05) au rangement (T11) :
 
-  1. billet confirmé       -> la barrière s'ouvre (CommandeBarriere)
-  2. véhicule poussé sur la rampe : le détecteur IR commun passe à « absent »
+  1. billet confirmé       -> T11 démarre : la fourche se déploie, barrière fermée
+                           -> fourche prête : la barrière s'ouvre (CommandeBarriere)
+  2. véhicule poussé sur la fourche : le détecteur IR commun passe à « absent »
                            -> la barrière se ferme
-                           -> T11 démarre le rangement (niveau, position)
+                           -> T11 soulève et continue le rangement (niveau, position)
 
 Détecteur IR commun devant la barrière (protocole CAN v1.6, §6, STM32 Haut) :
   IR_ENTREE_CHANGEMENT 0x310 : [indice = 0, état 0/1, compteur]   -> transition
@@ -36,6 +37,7 @@ CIBLE_HAUT = 0x02                       # IR_LECTURE_CMD : STM32 Haut seulement
 
 class EtapeEntree(str, Enum):
     INACTIVE = "aucune entrée en cours"
+    PREPARATION = "fourche en cours de déploiement, barrière fermée"
     BARRIERE_OUVERTE = "barrière ouverte, en attente du véhicule sur la rampe"
     DEPOT_LANCE = "véhicule sur la rampe, rangement confié à T11"
     REFUSEE = "entrée refusée"
@@ -52,7 +54,8 @@ class SequenceEntree:
     def __init__(self, barriere, depot):
         """
         barriere : CommandeBarriere, ou None si le PCA9685 est absent (entrée refusée).
-        depot    : GestionDepot (T11), méthode demarrer(transaction, niveau, position).
+        depot    : GestionDepot (T11) : demarrer(transaction, niveau, position),
+                   attend_vehicule, vehicule_sur_fourche(), annuler().
         """
         self.barriere = barriere
         self.depot = depot
@@ -100,13 +103,21 @@ class SequenceEntree:
             if (transition and present is False
                     and self.etape == EtapeEntree.BARRIERE_OUVERTE):
                 self._vehicule_sur_rampe()
+        if self.etape == EtapeEntree.PREPARATION:
+            if self.depot.attend_vehicule:
+                self._ouvrir()
+            elif not self.depot.occupe:
+                self._refuser(getattr(self.depot, "derniere_erreur", "") or "fourche non déployée")
+        elif self.etape == EtapeEntree.BARRIERE_OUVERTE and not self.depot.attend_vehicule:
+            self.barriere.fermer()
+            self._refuser(getattr(self.depot, "derniere_erreur", "") or "rangement interrompu")
         if self.barriere is not None:
             self.barriere.mettre_a_jour()
 
     def conditions_confirmation(self):
         """Condition T03 de confirmation du dépôt : véhicule devant la barrière.
         Retourne (permis, raison)."""
-        if self.etape == EtapeEntree.BARRIERE_OUVERTE:
+        if self.etape in (EtapeEntree.PREPARATION, EtapeEntree.BARRIERE_OUVERTE):
             return False, "une entrée est déjà en cours"
         if self.vehicule_devant is None:
             return False, "détecteur IR d'entrée indisponible"
@@ -115,25 +126,29 @@ class SequenceEntree:
         return True, ""
 
     def billet_confirme(self, transaction_id, place):
-        """Signal billet_confirme de l'écran (après T05) : ouvre la barrière."""
-        if self.etape == EtapeEntree.BARRIERE_OUVERTE:
+        """Signal billet_confirme de l'écran (après T05) : T11 déploie la fourche,
+        la barrière s'ouvre ensuite (mettre_a_jour)."""
+        if self.etape in (EtapeEntree.PREPARATION, EtapeEntree.BARRIERE_OUVERTE):
             return                                      # une seule entrée à la fois
         self.transaction_id, self.place = transaction_id, place
+        niveau, position = niveau_position(place)
         if self.barriere is None:
             self._refuser("barrière indisponible")
-        elif not self.barriere.ouvrir():
-            self._refuser(self.barriere.derniere_raison or "ouverture de la barrière refusée")
+        elif not self.depot.demarrer(transaction_id, niveau, position):
+            self._refuser(getattr(self.depot, "derniere_erreur", "") or "rangement refusé par T11")
         else:
-            self.etape = EtapeEntree.BARRIERE_OUVERTE
+            self.etape = EtapeEntree.PREPARATION
             self.derniere_raison = ""
-            print(f"[T03] billet {transaction_id:06d} confirmé : barrière ouverte")
+            print(f"[T03] billet {transaction_id:06d} confirmé : déploiement de la fourche")
 
     def annuler(self):
-        """Abandon de l'entrée en cours : la barrière se referme."""
-        if self.etape == EtapeEntree.BARRIERE_OUVERTE:
-            self.barriere.fermer()
+        """Abandon de l'entrée en cours : la barrière se referme, T11 rentre la fourche."""
+        if self.etape in (EtapeEntree.PREPARATION, EtapeEntree.BARRIERE_OUVERTE):
+            if self.etape == EtapeEntree.BARRIERE_OUVERTE:
+                self.barriere.fermer()
+            self.depot.annuler()
             self.etape = EtapeEntree.INACTIVE
-            print("[T03] entrée abandonnée : barrière fermée")
+            print("[T03] entrée abandonnée : barrière fermée, fourche rentrée")
 
     def arreter(self):
         """Fin du programme : barrière fermée puis servo libéré."""
@@ -142,11 +157,19 @@ class SequenceEntree:
             self.barriere.liberer()
 
     # ------------------------------------------------------------- interne
+    def _ouvrir(self):
+        if self.barriere.ouvrir():
+            self.etape = EtapeEntree.BARRIERE_OUVERTE
+            print("[T03] fourche prête : barrière ouverte")
+        else:
+            self.depot.annuler()
+            self._refuser(self.barriere.derniere_raison or "ouverture de la barrière refusée")
+
     def _vehicule_sur_rampe(self):
         self.barriere.fermer()
         niveau, position = niveau_position(self.place)
-        print("[T03] véhicule sur la rampe : barrière fermée")
-        if self.depot.demarrer(self.transaction_id, niveau, position):
+        print("[T03] véhicule sur la fourche : barrière fermée")
+        if self.depot.vehicule_sur_fourche():
             self.etape = EtapeEntree.DEPOT_LANCE
             print(f"[T11] dépôt {self.transaction_id:06d} : niveau {niveau}, position {position}")
         else:

@@ -36,16 +36,31 @@ class Horloge:
 
 
 class DepotFactice:
-    """GestionDepot réduit : enregistre les démarrages demandés."""
+    """GestionDepot réduit : enregistre les démarrages demandés ; fourche prête aussitôt."""
 
     def __init__(self, accepte=True):
         self.accepte = accepte
         self.demarrages = []
+        self.sur_fourche = []
+        self.annulations = 0
+        self.attend_vehicule = self.occupe = False
         self.derniere_erreur = "" if accepte else "place 10 non réservée"
 
     def demarrer(self, transaction_id, niveau, position):
         self.demarrages.append((transaction_id, niveau, position))
+        self.attend_vehicule = self.occupe = self.accepte
         return self.accepte
+
+    def vehicule_sur_fourche(self):
+        if not self.attend_vehicule:
+            return False
+        self.attend_vehicule = False
+        self.sur_fourche.append(self.demarrages[-1][0])
+        return True
+
+    def annuler(self):
+        self.annulations += 1
+        self.attend_vehicule = self.occupe = False
 
 
 class CanFactice:
@@ -107,14 +122,18 @@ class TestSequenceEntree(unittest.TestCase):
     def test_chaine_complete(self):
         self.ir(True, 1)
         self.e.billet_confirme(123456, 10)
+        self.assertEqual(self.e.etape, EtapeEntree.PREPARATION)    # fourche d'abord, barrière fermée
+        self.assertEqual(self.depot.demarrages, [(123456, 2, 3)])
+        self.assertNotEqual(self.barriere.etat(), EtatBarriere.OUVERTURE)
+        self.e.mettre_a_jour()                                 # fourche prête
         self.assertEqual(self.e.etape, EtapeEntree.BARRIERE_OUVERTE)
         self.assertEqual(self.barriere.etat(), EtatBarriere.OUVERTURE)
         self.h.t += 1
         self.assertTrue(self.barriere.est_ouverte())
-        self.assertEqual(self.depot.demarrages, [])            # véhicule encore devant
-        self.ir(False, 2)                                      # poussé sur la rampe
+        self.assertEqual(self.depot.sur_fourche, [])           # véhicule encore devant
+        self.ir(False, 2)                                      # poussé sur la fourche
         self.assertEqual(self.barriere.etat(), EtatBarriere.FERMETURE)
-        self.assertEqual(self.depot.demarrages, [(123456, 2, 3)])
+        self.assertEqual(self.depot.sur_fourche, [123456])
         self.assertEqual(self.e.etape, EtapeEntree.DEPOT_LANCE)
 
     def test_resynchronisation_ne_demarre_pas_t11(self):
@@ -122,16 +141,16 @@ class TestSequenceEntree(unittest.TestCase):
         self.e.billet_confirme(1, 3)
         self.e.traiter_trame(0x311, bytes([0, 2, 1]))           # absence par resynchro
         self.e.mettre_a_jour()
-        self.assertEqual(self.depot.demarrages, [])
+        self.assertEqual(self.depot.sur_fourche, [])
         self.assertEqual(self.e.etape, EtapeEntree.BARRIERE_OUVERTE)
 
     def test_compteur_repete_ignore(self):
         self.ir(True, 4)
         self.e.billet_confirme(1, 3)
         self.ir(False, 4)                                      # même compteur : doublon
-        self.assertEqual(self.depot.demarrages, [])
+        self.assertEqual(self.depot.sur_fourche, [])
         self.ir(False, 5)
-        self.assertEqual(self.depot.demarrages, [(1, 1, 3)])
+        self.assertEqual(self.depot.sur_fourche, [1])
 
     def test_une_seule_entree_a_la_fois(self):
         self.ir(True, 1)
@@ -145,10 +164,12 @@ class TestSequenceEntree(unittest.TestCase):
         self.permis = (False, "arrêt verrouillé")
         self.ir(True, 1)
         self.e.billet_confirme(1, 3)
+        self.e.mettre_a_jour()                                 # fourche prête, ouverture refusée
         self.assertEqual(self.e.etape, EtapeEntree.REFUSEE)
         self.assertEqual(self.e.derniere_raison, "arrêt verrouillé")
+        self.assertEqual(self.depot.annulations, 1)            # fourche rentrée
         self.ir(False, 2)
-        self.assertEqual(self.depot.demarrages, [])
+        self.assertEqual(self.depot.sur_fourche, [])
 
     def test_barriere_absente(self):
         e = SequenceEntree(None, self.depot)
@@ -165,14 +186,27 @@ class TestSequenceEntree(unittest.TestCase):
         self.ir(False, 2)
         self.assertEqual(self.e.etape, EtapeEntree.REFUSEE)
         self.assertEqual(self.e.derniere_raison, "place 3 non réservée")
-        self.assertEqual(self.barriere.etat(), EtatBarriere.FERMETURE)   # refermée quand même
+        self.assertNotEqual(self.barriere.etat(), EtatBarriere.OUVERTURE)   # jamais ouverte
+
+    def test_t11_interrompu_pendant_l_attente_referme(self):
+        self.ir(True, 1)
+        self.e.billet_confirme(1, 3)
+        self.e.mettre_a_jour()
+        self.assertEqual(self.e.etape, EtapeEntree.BARRIERE_OUVERTE)
+        self.depot.attend_vehicule = self.depot.occupe = False     # arrêt reçu par T11
+        self.depot.derniere_erreur = "arrêt reçu (ID 0x004)"
+        self.e.mettre_a_jour()
+        self.assertEqual(self.e.etape, EtapeEntree.REFUSEE)
+        self.assertEqual(self.barriere.etat(), EtatBarriere.FERMETURE)
 
     def test_annuler_referme(self):
         self.ir(True, 1)
         self.e.billet_confirme(1, 3)
+        self.e.mettre_a_jour()
         self.e.annuler()
         self.assertEqual(self.e.etape, EtapeEntree.INACTIVE)
         self.assertEqual(self.barriere.etat(), EtatBarriere.FERMETURE)
+        self.assertEqual(self.depot.annulations, 1)            # fourche rentrée
 
     def test_creation_et_demande_d_etat(self):
         can = CanFactice()
@@ -209,9 +243,9 @@ class TestEcranComplet(unittest.TestCase):
         s = self.c.session
         s.commencer(OPERATION_DEPOT)
         s.transaction_id, s.place, s.en_cours = transaction_id, place, True
-        demarrages = []
-        self.services.depot.demarrer = lambda *a: demarrages.append(a) or True
-        return demarrages
+        depot = DepotFactice()
+        self.services.entree.depot = depot
+        return depot
 
     def test_confirmation_exige_un_vehicule(self):
         self.services.entree.mettre_a_jour()
@@ -221,14 +255,16 @@ class TestEcranComplet(unittest.TestCase):
         self.assertFalse(self.services._conditions_confirmation()[0])
 
     def test_billet_confirme_ouvre_puis_lance_t11(self):
-        demarrages = self.preparer_billet()
+        depot = self.preparer_billet()
         self.c.billet_confirme(4321)                           # signal de l'écran
+        self.assertEqual(self.services.entree.etape, EtapeEntree.PREPARATION)
+        self.assertEqual(depot.demarrages, [(4321, 2, 2)])     # fourche déployée d'abord
+        self.c._suivre()
         self.assertEqual(self.services.entree.etape, EtapeEntree.BARRIERE_OUVERTE)
-        self.c._suivre()
         self.assertIn("Poussez le véhicule", self.ecran.ecran_depot.texte.text())
-        self.services.entree.simuler_ir(False)                 # véhicule sur la rampe
+        self.services.entree.simuler_ir(False)                 # véhicule sur la fourche
         self.c._suivre()
-        self.assertEqual(demarrages, [(4321, 2, 2)])
+        self.assertEqual(depot.sur_fourche, [4321])
         self.assertEqual(self.services.entree.etape, EtapeEntree.DEPOT_LANCE)
 
     def test_entree_refusee_affiche_une_erreur(self):

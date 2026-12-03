@@ -81,12 +81,15 @@ class TestDepot(unittest.TestCase):
         self.depot.traiter_trame(REPONSE_DE[ident], bytes(donnees))
 
     def executer_commande(self):
-        """Mouvement normal : acceptée puis terminée (lecture : terminée directement)."""
+        """Mouvement normal : acceptée puis terminée (lecture : terminée directement).
+        Fourche déployée à l'entrée : le véhicule est poussé dessus (T03)."""
         ident, trame = self.can.derniere
         lecture = trame[1] == (3 if ident == ID_BRAS_CMD else 2)
         if not lecture:
             self.repondre(1)
         self.repondre(2)
+        if self.depot.attend_vehicule:
+            self.depot.vehicule_sur_fourche()
 
     def avancer_jusqu_a(self, action_finale):
         """Exécute les commandes jusqu'à envoyer (sans la répondre) celle qui vérifie action_finale."""
@@ -234,6 +237,37 @@ class TestDepot(unittest.TestCase):
         self.assertTrue(self.depot.acquitter_defaut())
         self.assertTrue(self.depot.demarrer(1, 2, 3))
 
+    # ------------------------------------------------- fourche avant le véhicule (T03)
+    def test_fourche_deployee_puis_attente_du_vehicule(self):
+        self.assertTrue(self.depot.demarrer(1, 2, 3))
+        for _ in range(3):
+            self.repondre(2)                                           # lectures
+        self.assertEqual(self.can.derniere, (ID_BRAS_CMD, bytes([4, 1, 0])))   # fourche d'abord
+        self.repondre(1)
+        self.repondre(2)
+        self.assertTrue(self.depot.attend_vehicule)
+        nb = len(self.can.envoyees)
+        self.horloge.t += 120                                          # aucun délai pendant l'attente
+        self.depot.mettre_a_jour()
+        self.assertEqual((len(self.can.envoyees), self.depot.etape), (nb, EtapeDepot.ATTENTE_VEHICULE))
+        self.assertTrue(self.depot.vehicule_sur_fourche())
+        self.assertEqual((self.can.derniere[0], self.can.derniere[1][1:]), (ID_ELEVATION_CMD, bytes([3, 0])))
+        self.assertFalse(self.depot.vehicule_sur_fourche())
+
+    def test_annulation_rentre_la_fourche(self):
+        self.depot.demarrer(1, 2, 3)
+        for _ in range(3):
+            self.repondre(2)
+        self.repondre(1)
+        self.repondre(2)                                               # fourche déployée, aucun véhicule
+        self.assertTrue(self.depot.annuler())
+        self.assertEqual((self.can.derniere[0], self.can.derniere[1][1:]), (ID_BRAS_CMD, bytes([2, 0])))
+        self.repondre(1)
+        self.repondre(2)
+        self.assertEqual(self.depot.etape, EtapeDepot.INACTIF)
+        self.assertEqual(self.factures, [])
+        self.assertTrue(self.depot.demarrer(2, 2, 3))                  # mécanique libérée
+
     def test_ir_complet_masque(self):
         self.depot.demarrer(1, 2, 3)
         self.avancer_jusqu_a(lambda i, t: i == ID_ELEVATION_CMD and t[1] == 4)
@@ -270,6 +304,8 @@ class TestBusVirtuel(unittest.TestCase):
             limite = time.monotonic() + 5
             while depot.occupe and time.monotonic() < limite:
                 depot.mettre_a_jour()
+                if depot.attend_vehicule:
+                    depot.vehicule_sur_fourche()               # véhicule poussé sur la fourche
                 time.sleep(0.02)
             return depot, modele, factures, sim
         finally:

@@ -4,7 +4,8 @@ depot.py - T11 (RPi) : orchestration de la séquence de dépôt.
 Machine à états NON BLOQUANTE (interface T11 v1.3, protocole CAN v1.6) :
 
   Préparation : lecture bras / élévation / rotation → bras rétracté, niveau 0, angle 0
-  Prise       : BRAS déployer → ÉLÉVATION soulever → BRAS rétracter
+  Prise       : BRAS déployer → attente du véhicule poussé sur la fourche (T03)
+                → ÉLÉVATION soulever → BRAS rétracter
   Transport   : ÉLÉVATION niveau 1|2 → ROTATION position 1..7
   Dépôt       : BRAS déployer → ÉLÉVATION abaisser
   Retour      : BRAS rétracter → ROTATION 0 → ÉLÉVATION niveau 0
@@ -20,7 +21,9 @@ automatiquement. T11 ne pilote aucun GPIO moteur (STM32 Haut).
 
 Utilisation :
   depot = creer_gestion_depot(service_can, modele, facturation)
-  depot.demarrer(transaction_id, niveau, position)   # True = séquence démarrée
+  depot.demarrer(transaction_id, niveau, position)   # True = séquence démarrée (billet confirmé)
+  depot.vehicule_sur_fourche()                       # T03 : véhicule poussé sur la fourche
+  depot.annuler()                                    # T03 : véhicule jamais venu, fourche rentrée
   depot.mettre_a_jour()                              # périodiquement (QTimer)
 
 Projet ESA - 243-557 - Automne 2026
@@ -80,6 +83,7 @@ def place_de(niveau: int, position: int) -> int:
 class EtapeDepot(Enum):
     INACTIF = "inactif"
     PREPARATION = "préparation"
+    ATTENTE_VEHICULE = "fourche déployée : en attente du véhicule"
     PRISE = "prise du véhicule"
     TRANSPORT = "transport"
     DEPOT = "dépôt"
@@ -144,10 +148,12 @@ class GestionDepot:
         self.derniere_erreur = ""
         self._ir_attendu = False             # vrai dès l'envoi de l'abaissement
         self._t_limite_ir = None             # fixé à la fin de l'abaissement
+        self._annulation = False             # véhicule jamais venu : fourche rentrée, rien rangé
 
     # ================================================================ interface T11
     def demarrer(self, transaction_id: int, niveau: int, position: int) -> bool:
-        """Démarre la séquence. True = séquence démarrée (pas le dépôt réussi)."""
+        """Démarre la séquence : lectures puis fourche déployée, AVANT l'arrivée du véhicule.
+        True = séquence démarrée (pas le dépôt réussi)."""
         with self._verrou:
             if self.occupe:
                 self.derniere_erreur = "une opération de dépôt est déjà en cours"
@@ -175,6 +181,29 @@ class GestionDepot:
             self.indice_ir = self._table_ir(niveau, position)
             self._commandes = self._construire_sequence(niveau, position)
             self._lancer_suivante()
+            return True
+
+    @property
+    def attend_vehicule(self) -> bool:
+        """Fourche déployée : la barrière peut s'ouvrir (T03)."""
+        return self.etape == EtapeDepot.ATTENTE_VEHICULE
+
+    def vehicule_sur_fourche(self) -> bool:
+        """T03 : véhicule poussé sur la fourche → soulèvement et suite de la séquence."""
+        with self._verrou:
+            if not self.attend_vehicule or self._annulation:
+                return False
+            self._lancer_suivante()
+            return True
+
+    def annuler(self) -> bool:
+        """T03 : entrée abandonnée avant le véhicule → fourche rentrée, rien n'est rangé."""
+        with self._verrou:
+            if self.etape not in (EtapeDepot.PREPARATION, EtapeDepot.ATTENTE_VEHICULE):
+                return False
+            self._annulation = True
+            if self.attend_vehicule:
+                self._lancer_suivante()
             return True
 
     def mettre_a_jour(self) -> None:
@@ -279,6 +308,7 @@ class GestionDepot:
             _Commande(E.PREPARATION, ID_ELEVATION_CMD, ELEV_LECTURE, 0, "lecture de l'élévation", lecture=True),
             _Commande(E.PREPARATION, ID_ROTATION_CMD, ROT_LECTURE, INCONNU, "lecture de la rotation", lecture=True),
             _Commande(E.PRISE, ID_BRAS_CMD, BRAS_DEPLOYER, 0, "déploiement du bras"),
+            None,                                     # attente du véhicule sur la fourche
             _Commande(E.PRISE, ID_ELEVATION_CMD, ELEV_SOULEVER, 0, "soulèvement du véhicule"),
             _Commande(E.PRISE, ID_BRAS_CMD, BRAS_RETRACTER, 0, "rétraction du bras"),
             _Commande(E.TRANSPORT, ID_ELEVATION_CMD, ELEV_DEPLACER, niveau, f"montée au niveau {niveau}"),
@@ -297,8 +327,23 @@ class GestionDepot:
         if self._arbitre.bloque:
             self.arreter()
             return
+        if self._annulation and self._commandes and self._commandes[0] is None:
+            self._commandes = [_Commande(EtapeDepot.PREPARATION, ID_BRAS_CMD, BRAS_RETRACTER, 0,
+                                         "rétraction du bras (entrée annulée)")]
+        elif self._commandes and self._commandes[0] is None:
+            if self.etape == EtapeDepot.ATTENTE_VEHICULE:
+                self._commandes.pop(0)                # véhicule sur la fourche
+            else:
+                self._courante = None
+                self.etape = EtapeDepot.ATTENTE_VEHICULE
+                return
         if not self._commandes:
             self._courante = None
+            if self._annulation:
+                self._reinitialiser()
+                self.etape = EtapeDepot.INACTIF
+                self._arbitre.liberer(self)
+                return
             self.sequence_terminee = True
             if self.depot_confirme:
                 self.etape = EtapeDepot.TERMINE

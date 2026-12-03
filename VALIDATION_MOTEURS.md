@@ -3,6 +3,39 @@
 Adaptation et intégration : Sedrick Noiseux.
 Base : version sans moteurs `9ecd76b` réunie avec le firmware CAN de Javier `dce7fdf`.
 
+## Intégration du nouveau code Javier `4f8b448`
+
+**710 tests et 178 sous-tests réussis**, aucun test ignoré. Les 48 fichiers de test
+ont été exécutés séparément : 44 avec tests, quatre squelettes sans tests
+(`test_t01.py`, `test_t08.py`, `test_t09.py`, `test_t10.py`).
+Le nouveau contrat C apporte des assertions T08/T09/T10 effectives dans
+`test_moteurs_haut_compile.py` ; les anciens squelettes ne sont pas comptés comme validation.
+
+La fusion conserve le correctif de confirmation opérateur, les preuves de paiement,
+les délais réels et les contrôles stricts de la branche. La séquence de dépôt vérifie
+les positions, déploie la fourche, attend la voiture avec la barrière ouverte, puis
+soulève seulement après confirmation et fermeture estimée de la barrière.
+
+Contrôles spécifiques :
+
+- Déploiement terminé avant ouverture ; ACK seul et fin absente n'ouvrent pas.
+- Aucun soulèvement ni début de facturation pendant l'attente de la voiture.
+- Un défaut de sécurité interdit immédiatement l'ouverture, sans attendre T13.
+- Dépôt → persistance/redémarrage → paiement → retrait avec confirmations opérateur.
+- Vrais `parking_high.c` et `parking_high_can.c` compilés par GCC hôte avec leurs
+  en-têtes, `-Wall -Wextra -Werror`, puis exécutés avec doubles de HAL/pilotes/capteurs.
+- Home, `050` sans mouvement si déjà référencé, dépôts 1/10/14 et retrait 10,
+  ordre acceptation/fin, boîtes CAN temporairement pleines, perte Pi au repos et
+  en mouvement, arrêt pendant rotation puis refus de Home si l'angle est perdu.
+
+Les doubles C représentent un monde idéal et ne valident pas les broches, les
+temporisations électriques, la force ou les positions physiques. Aucune image ARM
+n'a été compilée ici et aucun nouveau test matériel n'a été effectué. Le Home
+automatique de `main.c` est documenté ; l'app garde sa procédure de référencement local.
+
+Les résultats détaillés de chaque processus sont livrés dans `validation/` du
+paquet d'intégration. Guide : [INTEGRATION_JAVIER_MOTEURS.md](INTEGRATION_JAVIER_MOTEURS.md).
+
 ## Correctif du délai de sortie opérateur
 
 **193 tests et 10 sous-tests réussis**, aucun test ignoré, sur les fichiers concernés

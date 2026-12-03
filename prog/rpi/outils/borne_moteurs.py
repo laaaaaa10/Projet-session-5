@@ -61,6 +61,11 @@ class BorneMoteurs(BancPeripheriques):
     def _autoriser_entree(self, deja_confirmee=False):
         if not deja_confirmee and self.can_mixte.arbitre_mecanique.sequences_restantes < 14:
             return False, 'Budget de séquences CAN insuffisant : fermer et relancer la borne avant un nouveau dépôt'
+        # Sedrick Noiseux : T13 est actualisé dans un autre fil. Ce témoin est
+        # invalidé dès le défaut CAN. Ne pas appeler observer_service ici :
+        # l'appelant peut détenir le verrou barrière, pris aussi depuis sécurité.
+        if not self.securite_moteurs.pret:
+            return False, 'Références moteurs ou surveillance CAN non confirmées'
         return super()._autoriser_entree(deja_confirmee)
 
     def _creer_entree(self, can, depot, **_):
@@ -138,7 +143,8 @@ class BorneMoteurs(BancPeripheriques):
         super().injecter(action)
 
     def _franchissement_simule(self, numero, place):
-        self.afficher(f'Billet {numero:06d}, place {place} : barrière ouverte, avancer la voiture puis confirmer le franchissement dans Opérateur.')
+        self.afficher(f'Billet {numero:06d}, place {place} : préparation de la fourche, barrière fermée. '
+                      'Attendre son ouverture, avancer la voiture puis confirmer le franchissement dans Opérateur.')
 
     def demarrer(self, *, afficher_fenetre=True, plein_ecran=True):
         self.afficher('BORNE AVEC MOTEURS RÉELS — rampe confirmée par opérateur.')
@@ -201,7 +207,7 @@ class BorneMoteurs(BancPeripheriques):
             choix = QMessageBox.question(self.ecran, 'Référencement — mouvement réel',
                 'Le plateau est aligné sur 0, la fourche est vide et le trajet est libre.\n'
                 'Le STM32 doit aussi annoncer rotation 0. Après perte de position : réaligner puis reset du STM32 Haut.\n'
-                'Lancer la rétraction du bras et la prise d’origine verticale ?',
+                'Vérifier les références ? Si elles sont perdues, le STM32 rétractera le bras et prendra son origine verticale.',
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
             if choix != QMessageBox.StandardButton.Yes:
                 return

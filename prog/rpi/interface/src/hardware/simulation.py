@@ -28,6 +28,7 @@ from PyQt6.QtCore import QObject, QPoint, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from exemples.lecteur_simule import LecteurSimule
+from modules.entree import EtapeEntree
 from interface.src.hardware.services import Services
 from interface.src.views.styles import COULEURS, STYLE_APP
 from modules.barriere import CommandeBarriere
@@ -106,8 +107,11 @@ class Simulation(QObject):
         ecran.ecran_accueil.bouton_depot.clicked.connect(lambda: self.services.entree.simuler_ir(True))
         ecran.evenements.billet_confirme.connect(self._vehicule_sur_rampe)
 
-    def _vehicule_sur_rampe(self, transaction_id, place):
-        QTimer.singleShot(3000, lambda: self.services.entree.simuler_ir(False))
+    def _vehicule_sur_rampe(self, transaction_id, place, essais=60):
+        if self.services.entree.etape == EtapeEntree.BARRIERE_OUVERTE:        # fourche sortie, barrière ouverte
+            QTimer.singleShot(3000, lambda: self.services.entree.simuler_ir(False))
+        elif essais > 0:
+            QTimer.singleShot(250, lambda: self._vehicule_sur_rampe(transaction_id, place, essais - 1))
 
 
 STYLE_PANNEAU = f"""

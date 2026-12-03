@@ -238,7 +238,7 @@ class BancPeripheriques(BancEcran):
         gestion = creer_gestion_retrait(can, stationnement, t04, demande=demande,
             securite=_SecuriteRetrait(self.simulateur, self.services.entree),
             journal=Path(dossier) / 'mecanique.sqlite3', table_ir=TABLE_IR_VALIDEE,
-            ordre_sortie='rotation_elevation', delai_ir=30)
+            ordre_sortie='elevation_rotation', delai_ir=30)
         self.retrait = RetraitPeripheriques(gestion, t04=t04, dossier=dossier,
             simulateur=self.simulateur, supervision=t13, commandes=self.commandes,
             entree=self.services.entree, rampe_reelle=self.rampe_reelle, publier=self.file.put,

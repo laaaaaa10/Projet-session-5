@@ -236,6 +236,7 @@ class TestsEcranLivre(unittest.TestCase):
         numero = r.confirmer_depot("session-depot")
         self.assertGreaterEqual(numero, 100000)
         b.services.entree.billet_confirme(numero, 3)
+        self.attendre(lambda: b.services.entree.barriere.est_ouverte() is True)   # fourche sortie, puis barrière
         b.services.entree.simuler_ir(False)
         self.attendre(lambda: b.t04.etat_transaction(numero) == EtatTransaction.STATIONNEMENT,
                       maximum=15000)

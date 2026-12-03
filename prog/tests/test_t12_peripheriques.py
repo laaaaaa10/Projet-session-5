@@ -264,7 +264,7 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.b.injecter('avance')
         self.attendre(lambda:len(self.mouvements)>=3)
         self.avancer(150)
-        self.assertEqual(self.b.services.depot.etape,EtapeDepot.INACTIF)
+        self.assertEqual(self.b.services.depot.etape,EtapeDepot.ATTENTE_VEHICULE)  # fourche sortie, rien soulevé
         self.attendre(lambda:self.b.services.depot.etape==EtapeDepot.TERMINE)
         self.attendre(lambda:not self.b.services.entree.active)
         self.assertEqual(self.b.t04.etat_transaction(self.numero),EtatTransaction.STATIONNEMENT)
@@ -370,7 +370,7 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.b.services.entree.billet_confirme(self.numero,10)
         self.avancer(250)
         self.assertEqual(len(self.mouvements),nombre)
-        self.assertEqual(self.b.services.depot.etape,EtapeDepot.INACTIF)
+        self.assertEqual(self.b.services.depot.etape,EtapeDepot.INTERROMPU)   # fourche sortie au billet, rien soulevé
         self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'),0)
 
     def test_arret_pendant_ouverture_ne_referme_pas_et_bloque_t11(self):
@@ -381,7 +381,7 @@ class TestsParcoursPeripheriques(unittest.TestCase):
         self.b.injecter('avance'); self.avancer(800)
         self.assertEqual(len(self.mouvements),nombre)
         self.assertIsNone(self.b.services.entree.barriere.est_ouverte())
-        self.assertEqual(self.b.services.depot.etape,EtapeDepot.INACTIF)
+        self.assertEqual(self.b.services.depot.etape,EtapeDepot.INTERROMPU)   # fourche sortie au billet, rien soulevé
         self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'),0)
 
     def test_reinitialiser_reste_hors_service_sans_nouveau_mouvement(self):

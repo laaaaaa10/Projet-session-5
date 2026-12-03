@@ -67,8 +67,8 @@ Aucune commande de mouvement réel à exécuter sur le Raspberry Pi à cette ét
 3. Accès à la place : élévation niveau 1/2 puis rotation 1–7.
 4. Prise : bras déployé, soulèvement, rétraction. Attente de l'absence IR de la
    place avant tout transport vers la sortie. La place reste occupée logiquement.
-5. Transport sortie : rotation 0 puis élévation 1 **dans le banc**. L'autre ordre
-   est configurable ; le choix réel exige validation mécanique et des câbles.
+5. Transport sortie : élévation 1 puis rotation 0 (`ordre_sortie="elevation_rotation"`),
+   ordre validé sur le STM32 Haut au banc (3 déc.). L'autre ordre reste configurable.
 6. Restitution au niveau **1 / orientation 0** : déploiement, abaissement,
    rétraction. Retour de l'ascenseur au niveau **0 / orientation 0** ; aucune
    nouvelle entrée tant que le cycle n'est pas libéré.

@@ -170,7 +170,7 @@ class SecuriteMoteurs:
             seq = self.can.arbitre_mecanique.sequence()
             self.origine = {'seq': seq, 'debut': self.horloge(), 'acks': set()}
             self.pret = self.intervention = False
-            self.incident = 'Référencement en cours : les moteurs bougent'
+            self.incident = 'Vérification des références ; Home si nécessaire'
             try:
                 self.can.envoyer(0x050, bytes([seq, 1]))
             except Exception:
@@ -232,7 +232,7 @@ class SecuriteMoteurs:
         return ConditionsRetrait(**{n: getattr(o, n) for n in ConditionsRetrait.__dataclass_fields__})
 
     def lancer_rearmement(self, id_commande):
-        # Pas de 050 ici : Javier y lance un Home, contrairement au simple reset T13.
+        # Pas de 050 ici : Javier peut y lancer un Home, contrairement au simple reset T13.
         o = self.observer_service()
         if not (o.defauts_leves and o.intervention_confirmee and o.bras_retracte_sur
                 and o.barriere_fermee and o.rampe_occupee is False):

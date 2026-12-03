@@ -88,7 +88,7 @@ class BancEcranMQTT(BancEcran):
         demande = GestionDemandeRetrait(t04, Path(dossier) / "demandes_banc.sqlite3")
         gestion = creer_gestion_retrait(can, stationnement, t04, demande=demande,
             securite=self.simulateur.securite, journal=Path(dossier) / "mecanique.sqlite3",
-            table_ir=TABLE_IR_SIMULEE, ordre_sortie="rotation_elevation")
+            table_ir=TABLE_IR_SIMULEE, ordre_sortie="elevation_rotation")
         self.retrait = RetraitBancMQTT(gestion, t04=t04, dossier=dossier,
             simulateur=self.simulateur, supervision=t13, commandes=self.commandes,
             publier=self.file.put)

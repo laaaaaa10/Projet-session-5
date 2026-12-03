@@ -205,7 +205,7 @@ class BancRetrait:
         self.t11 = creer_gestion_depot(self.can, self.modele, lambda *a: self.depots.append(a), horloge=self.horloge)
         self.t12 = creer_gestion_retrait(self.can, self.modele, self.t04, demande=self.demande,
             securite=self.securite, journal=self.racine / 'mecanique.sqlite3',
-            table_ir=TABLE_IR_SIMULEE, ordre_sortie='rotation_elevation', horloge=self.horloge)
+            table_ir=TABLE_IR_SIMULEE, ordre_sortie='elevation_rotation', horloge=self.horloge)
         self.can.surveillance()
         self.can.synchroniser_ir()
         self.t12.mettre_a_jour()
@@ -241,6 +241,8 @@ class BancRetrait:
         self.tour()
         self.can.terminer()
         self.tour()
+        if self.t11.attend_vehicule:
+            self.t11.vehicule_sur_fourche()          # T03 : véhicule poussé sur la fourche déployée
 
     def jusqu_a(self, etape, maximum=50):
         for _ in range(maximum):

@@ -5,7 +5,7 @@
  *      Author: Javier Bolduc
  *
  * Stationnement haut : ascenseur (T08, niveaux 0 à 2), plateau tournant (T09, positions 0 à 7), bras (T10).
- * Commandes non bloquantes, les mêmes que celles que T11 / T12 enverront par CAN. Voir le README.
+ * Commandes non bloquantes, envoyées une par une par T11 / T12 par CAN (parking_high_can.c). Voir le README.
  */
 
 #ifndef INC_PARKING_HIGH_H_
@@ -15,8 +15,6 @@
 
 /* Niveau 0 = entrée. Niveau 1 = sortie + places 1 à 7. Niveau 2 = places 8 à 14. Position 0 = entrée / sortie. */
 #define PARKING_LEVEL_COUNT         3U
-#define PARKING_PLACES_PER_LEVEL    7U
-#define PARKING_PLACE_COUNT         ((PARKING_LEVEL_COUNT - 1U) * PARKING_PLACES_PER_LEVEL)
 
 /* Résultat de la dernière commande (DB1 des réponses CAN de l'équipe) */
 #define RES_REFUSEE                 0U      /* réponse CAN seulement */
@@ -61,10 +59,5 @@ void    ParkingHigh_Stop(void);
 uint8_t ParkingHigh_Result(void);                     /* RES_ACCEPTEE, RES_TERMINEE, RES_INTERROMPUE ou RES_DEFAUT */
 uint8_t ParkingHigh_IsBusy(void);
 void    ParkingHigh_Read(uint8_t *level, uint8_t *position, uint8_t *arm, uint8_t *is_referenced);
-
-/* Tests au banc sans CAN : enchaînent les commandes ci-dessus (même retour que les commandes). */
-uint8_t ParkingHigh_PrepareStore(void);               /* Home, puis déploie le bras à l'entrée */
-uint8_t ParkingHigh_Store(uint8_t place);             /* voiture sur le bras -> place 1 à 14, puis retour */
-uint8_t ParkingHigh_Retrieve(uint8_t place);          /* place 1 à 14 -> sortie (niveau 1, position 0), puis retour */
 
 #endif /* INC_PARKING_HIGH_H_ */

@@ -210,7 +210,7 @@ void ParkingHighCan_Task(void)
     uint8_t rpi = Noeud_RpiEnLigne() ? 1U : 0U;
 
     stop_seen = 0U;                                     /* ParkingHigh_Process vient de passer */
-    if ((rpi_before != 0U) && (rpi == 0U))              /* perte du RPi (ESA-22) : arrêt, puis réarmement obligatoire */
+    if ((rpi_before != 0U) && (rpi == 0U) && (ParkingHigh_IsBusy() != 0U))   /* perte du RPi pendant un mouvement (ESA-22) : arrêt, réarmement obligatoire */
     {
         const uint8_t stop[3] = { 4U, 7U, 1U };         /* même format que la Borne (Sedrick) : RPi perdu */
         const uint8_t fault[4] = { 7U, 1U, 2U, 0U };

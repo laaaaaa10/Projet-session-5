@@ -188,9 +188,19 @@ class TestsBorneMoteurs(unittest.TestCase):
 
     def test_depot_paiement_retrait_moteurs_et_confirmations_operateur(self):
         self.confirmer_depot()
+        debut = len(self.physique.envoyees)
         self.b.ecran.page_billet._bouton_confirmer.click()
         self.attendre(lambda: self.b.services.entree.barriere.est_ouverte() is True)
-        debut = len(self.physique.envoyees)
+        # Nouvelle séquence de Javier : déployer AVANT d'ouvrir, puis attendre
+        # le franchissement et la fermeture avant tout soulèvement.
+        self.assertEqual(self.physique.bras, 2)
+        self.assertTrue(self.b.services.depot.attend_vehicule)
+        avant_voiture = [(i, d[1], d[2]) for i, d in self.physique.envoyees[debut:]
+                         if i in (0x100, 0x110, 0x120) and d[1] != (3 if i == 0x120 else 2)]
+        self.assertEqual(avant_voiture, [(0x120, 1, 0)])
+        self.avancer(300)
+        self.assertTrue(self.b.services.depot.attend_vehicule)
+        self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'), 0)
         self.b.injecter('avance')
         self.attendre(lambda: self.b.services.depot.etape == EtapeDepot.TERMINE, 12000)
         self.attendre(lambda: not self.b.services.entree.active)
@@ -242,3 +252,26 @@ class TestsBorneMoteurs(unittest.TestCase):
             (0x100,1,1),(0x110,1,0),(0x120,1,0),(0x100,4,0),(0x120,2,0),(0x100,1,0)])
         self.assertFalse(any(i in (0x310, 0x311) for i, _ in self.physique.envoyees))
         self.assertEqual(self.b.erreurs, [])
+
+    def test_pas_ouverture_si_fin_deploiement_manquante(self):
+        self.confirmer_depot()
+        self.physique.bloquer_fin = True
+        self.b.ecran.page_billet._bouton_confirmer.click()
+        self.attendre(lambda: self.b.securite_moteurs.mouvement is not None)
+        self.avancer(300)
+        self.assertIs(self.b.services.entree.barriere.est_ouverte(), False)
+        self.assertFalse(self.b.services.depot.attend_vehicule)
+        self.b.injecter('avance')
+        self.attendre(lambda: 'Attendre la barrière ouverte' in self.b.retrait.message_operateur)
+        self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'), 0)
+        self.b.injecter('arret')
+        self.attendre(lambda: self.b.service.etat == 'ARRET_VERROUILLE')
+
+    def test_ouverture_refusee_des_que_la_securite_signale_un_defaut(self):
+        self.activer()
+        self.b.securite_moteurs.arreter('Défaut avant ouverture')
+        # Le travailleur T13 n'a pas encore actualisé son état : le contrôle
+        # direct protège déjà l'ouverture de la barrière.
+        self.assertEqual(self.b.service.etat, 'EN_SERVICE')
+        self.assertFalse(self.b.services.entree.barriere.ouvrir())
+        self.assertIs(self.b.services.entree.barriere.est_ouverte(), False)

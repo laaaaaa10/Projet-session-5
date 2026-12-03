@@ -9,7 +9,8 @@ version sans moteurs. La configuration MQTT et le réglage Wi-Fi sont conservés
 
 ## Installer sur le Pi
 
-Le firmware Haut attendu est celui de Javier, commit `dce7fdf` (`can implemented`).
+Le firmware Haut de référence est celui de Javier, commit `4f8b448` (3 décembre, 14 h 20).
+Son code et ses modifications T03/T11 sont intégrés dans cette branche.
 Cette mise à jour concerne l'application Pi ; elle ne flashe aucun STM32.
 La version Borne avec l'intégration de Sedrick et les IR/DEL Bas de Will restent utilisés.
 
@@ -50,13 +51,21 @@ explicitement le mode moteurs réels.
 
 ## Préparer les moteurs dans l'application
 
-Aucun moteur ni servo ne démarre automatiquement à l'ouverture de l'application.
-La borne se verrouille tant que ses références ne sont pas confirmées.
+L'application Pi n'émet aucun ordre de mouvement au lancement et se verrouille
+tant que ses références ne sont pas confirmées. Le STM32 de Javier effectue,
+indépendamment, un **Home automatique à sa mise sous tension ou son reset** :
+plateau aligné sur 0, fourche vide et trajet libre avant d'alimenter la carte.
+
+La branche conserve son arrêt CAN de sécurité à l'initialisation et à la fermeture
+de l'application. Cet arrêt invalide les références du Haut, même si son Home de
+démarrage était terminé. Il faut donc toujours suivre l'intervention locale ci-dessous.
+La conservation des références au repos décrite dans le README de Javier concerne
+la seule perte du heartbeat Pi, sans arrêt CAN explicite.
 
 1. Ouvrir **Opérateur / moteurs** (ou F12), puis **Fermer la barrière**. Attendre sa fermeture et la vérifier visuellement.
 2. Confirmer **Rampe libre**.
 3. Vérifier que le plateau est réellement orienté sur **0**, que la fourche est vide et que le trajet est libre. Le STM32 doit annoncer rotation 0. Après perte de position ou redémarrage à une autre orientation, réaligner puis réinitialiser le STM32 Haut.
-4. Choisir **Référencer les moteurs**, puis confirmer le mouvement. Le firmware rétracte le bras et prend son origine verticale. Attendre **Références CAN confirmées**.
+4. Choisir **Référencer les moteurs**, puis confirmer. Si le Haut n'est pas référencé, il rétracte le bras et prend son origine verticale ; sinon il confirme sans bouger. Attendre **Références CAN confirmées**.
 5. Sur le PC de supervision : **Réinitialiser**, puis **Remettre en service**.
 
 La commande CAN `050` du firmware actuel peut lancer un Home. Elle est donc réservée
@@ -78,8 +87,11 @@ Seule la rampe utilise les confirmations opérateur demandées pour ces essais.
 
 1. Placer la voiture devant la barrière et sélectionner **Voiture devant barrière**.
 2. Utiliser l'écran normal : Déposer, badge, place, confirmation, billet reçu.
-3. Attendre la barrière ouverte, avancer le véhicule, puis sélectionner **Franchissement effectué**.
-4. La barrière se ferme ; T11 prend la voiture, la range, puis revient au niveau 0 / rotation 0.
+3. L'écran affiche **Préparation de l'ascenseur** : T11 vérifie les positions et déploie
+   la fourche au niveau 0, barrière fermée. La barrière s'ouvre seulement après la fin CAN.
+4. Avancer la voiture sur la fourche, puis sélectionner **Franchissement effectué**.
+   L'application attend la fermeture estimée de la barrière, puis T11 soulève la voiture,
+   la range et revient au niveau 0 / rotation 0.
    La facturation commence lorsque le capteur réel confirme la présence dans la place.
 
 **Retrait**
@@ -133,6 +145,10 @@ aucun bouclage automatique du compteur mécanique.
 - **Tests logiciels** : écran Qt, vrai broker MQTT local, double explicite de firmware/I2C ;
   dépôt → redémarrage avec stationnement conservé → paiement → retrait, ordre des commandes,
   absence de mouvement au démarrage, ACK/fin/refus, pertes de surveillance, mise à jour du lanceur.
+- **Code C testé sur PC** : `parking_high.c` et `parking_high_can.c` compilés avec leurs
+  vrais en-têtes et des périphériques doubles ; Home, dépôts 1/10/14, retrait 10,
+  réarmement sans mouvement si déjà référencé, pertes Pi et arrêt pendant rotation.
+  Ce contrôle ne compile pas une image ARM et ne remplace pas les essais sur STM32.
 - **Déjà observé sur votre matériel avant cette intégration** : élévation 0→1, 1→2 et 2→0
   avec arrêt aux niveaux prévus ; périphériques, capteurs des places, barrière et impression.
 - **Observé avec l'application moteurs initiale** : dépôt à la place 5 réussi ;
@@ -161,8 +177,9 @@ profil choisi. L'ancien lanceur `./esa-borne` reste disponible pour le profil sa
 
 ## Sources techniques
 
-- [Firmware CAN de Javier](https://github.com/laaaaaa10/Projet-session-5/blob/dce7fdf/prog/stm32_haut/Core/Src/parking_high_can.c) : actions `100/110/120`, réponses `200/210/220`, fonctionnement particulier du `050`.
-- [Séquences Store/Retrieve et Home de Javier](https://github.com/laaaaaa10/Projet-session-5/blob/dce7fdf/prog/stm32_haut/Core/Src/parking_high.c) : ordre des mouvements, sortie au niveau 1, bras et rotation estimés.
+- [Contexte et séquences de Javier](https://github.com/laaaaaa10/Projet-session-5/blob/4f8b448/prog/stm32_haut/README.md) : répartition Pi/STM32, fourche avant barrière, sortie au niveau 1, Home automatique.
+- [Firmware CAN de Javier](https://github.com/laaaaaa10/Projet-session-5/blob/4f8b448/prog/stm32_haut/Core/Src/parking_high_can.c) : actions `100/110/120`, réponses `200/210/220`, fonctionnement du `050`.
+- [Mouvements et Home de Javier](https://github.com/laaaaaa10/Projet-session-5/blob/4f8b448/prog/stm32_haut/Core/Src/parking_high.c) : hauteurs selon la charge, bras et rotation estimés. Les anciennes fonctions de banc Store/Retrieve sont retirées.
 - Protocole CAN ESA v1.6 fourni au projet : formats, séparation acceptation/fin, heartbeat 500 ms et surveillance 1,5 s. Aucun nouvel identifiant CAN ajouté.
 - Relevés matériels transmis par Sedrick : B4 `97.372441 → 122.032646` (24,66 s), B5 `207.359450 → 249.911591` (42,55 s), B6 `400.258487 → 442.578212` (42,32 s).
 - Implémentation Pi : `prog/rpi/application/can_moteurs.py`, `securite_moteurs.py`, `retrait_moteurs.py`, `prog/rpi/outils/borne_moteurs.py`.
