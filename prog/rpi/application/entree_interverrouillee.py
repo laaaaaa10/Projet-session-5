@@ -8,7 +8,7 @@ from threading import RLock
 import time
 
 from modules.barriere import CommandeBarriere
-from modules.entree import SequenceEntree, EtapeEntree, niveau_position
+from modules.entree import SequenceEntree, EtapeEntree
 from modules.depot import EtapeDepot
 
 
@@ -163,12 +163,15 @@ class EntreeInterverrouillee(SequenceEntree):
                 self.interrompre('IR entrée périmé ou indisponible')
                 return
             super().mettre_a_jour()
+            if self.active and self.etape == EtapeEntree.REFUSEE and not self.incident:
+                self.interrompre(self.derniere_raison)       # refus après le billet (fourche ou barrière)
+                return
             if self._fermeture and self.barriere.est_ouverte() is False:
                 permis, raison = self.autoriser(True)
                 if not permis:
                     self.interrompre(raison)
                     return
-                if not self.depot.demarrer(self.transaction_id, *niveau_position(self.place)):
+                if not self.depot.vehicule_sur_fourche():   # T11 démarré au billet : fourche déjà sortie
                     self.interrompre(self.depot.derniere_erreur)
                     return
                 self._fermeture = False

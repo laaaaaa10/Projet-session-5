@@ -9,9 +9,10 @@ barrière, branchée sur les modules réels déjà livrés par l'équipe :
                    début de facturation
 
   Accueil → carte RFID (T02) → place (T03) → confirmation (T03)
-          → billet (T05) → confirmation du billet → barrière ouverte (T03)
-          → véhicule sur la rampe (IR entrée absent) → barrière fermée
-          → T11 : prise, transport, dépôt, confirmation IR, retour au niveau 0
+          → billet (T05) → confirmation du billet → T11 : fourche déployée
+          → barrière ouverte (T03) → véhicule sur la fourche (IR entrée absent)
+          → barrière fermée → T11 : soulèvement, transport, dépôt, confirmation IR,
+            retour au niveau 0
 
 Les tâches non livrées sont simulées dans cette fenêtre : T01 (fenêtre
 principale), T04 (création de la transaction), T06 (IR), T13 (hors service).
@@ -150,25 +151,25 @@ def main():
         page_billet.afficher_billet(transaction_id, numero_place)
 
     def billet_confirme(transaction_id):
-        if barriere.ouvrir():
-            print(f"[T03] billet {transaction_id:06d} confirmé : barrière ouverte")
-        else:
-            print(f"[T03] ouverture refusée : {barriere.derniere_raison}")
+        if sessions["depot"] is not None:
+            transaction_id, numero_place = sessions["depot"]
+            sessions["depot"] = None
+            niveau = 1 + (numero_place - 1) // PLACES_PAR_ETAGE
+            position = 1 + (numero_place - 1) % PLACES_PAR_ETAGE
+            if depot.demarrer(transaction_id, niveau, position):
+                sessions["fourche"] = True                     # barrière ouverte quand la fourche est sortie
+                print(f"[T11] dépôt {transaction_id:06d} : niveau {niveau}, position {position}, "
+                      "déploiement de la fourche")
+            else:
+                print(f"[T11] dépôt refusé : {depot.derniere_erreur}")
         QTimer.singleShot(2500, retour_accueil)
 
     def ir_change(present):
         if not present and barriere.est_ouverte():
             barriere.fermer()
-            print("[T03] véhicule sur la rampe : barrière fermée")
-            if sessions["depot"] is not None:
-                transaction_id, numero_place = sessions["depot"]
-                sessions["depot"] = None
-                niveau = 1 + (numero_place - 1) // PLACES_PAR_ETAGE
-                position = 1 + (numero_place - 1) % PLACES_PAR_ETAGE
-                if depot.demarrer(transaction_id, niveau, position):
-                    print(f"[T11] dépôt {transaction_id:06d} : niveau {niveau}, position {position}")
-                else:
-                    print(f"[T11] dépôt refusé : {depot.derniere_erreur}")
+            print("[T03] véhicule sur la fourche : barrière fermée")
+            if depot.vehicule_sur_fourche():
+                print("[T11] soulèvement du véhicule")
 
     accueil.clicked.connect(nouvelle_session)
     page_carte.annulee.connect(retour_accueil)
@@ -188,6 +189,13 @@ def main():
 
     def rafraichir():
         depot.mettre_a_jour()
+        if sessions.get("fourche") and depot.attend_vehicule:
+            sessions["fourche"] = False
+            if barriere.ouvrir():
+                print("[T03] fourche prête : barrière ouverte")
+            else:
+                depot.annuler()
+                print(f"[T03] ouverture refusée : {barriere.derniere_raison}")
         etat_barriere.setText(f"Barrière : {barriere.etat().value}")
         texte = depot.obtenir_etat()
         if texte != dernier_etat["t11"]:

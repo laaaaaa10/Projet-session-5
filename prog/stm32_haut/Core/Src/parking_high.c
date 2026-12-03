@@ -13,7 +13,6 @@
 #include "drive_motor.h"
 
 #define MAX_PHASES      4U
-#define MAX_STEPS       12U
 
 #define PHASE_RUNNING   0U
 #define PHASE_DONE      1U
@@ -37,7 +36,7 @@ typedef struct
     uint32_t amount;        /* pas, ou ms pour le bras */
 } Phase;
 
-/* Commandes, aussi utilisées comme étapes des tests au banc */
+/* Commandes (T08 / T09 / T10) */
 typedef enum
 {
     CMD_HOME,
@@ -49,12 +48,6 @@ typedef enum
     CMD_RETRACT
 } Command;
 
-typedef struct
-{
-    uint8_t command;
-    uint8_t param;
-} Step;
-
 static ClickBoard_HandleTypeDef      clickboard;
 static InductiveSensor_HandleTypeDef inductive;
 
@@ -65,10 +58,6 @@ static uint8_t  phase_started;
 static uint32_t phase_t0;
 static uint8_t  command;
 static uint8_t  command_param;
-
-static Step     steps[MAX_STEPS];
-static uint8_t  step_count;
-static uint8_t  step_index;
 
 static uint8_t  current_level;                      /* dernier niveau atteint */
 static uint8_t  current_position = 0U;              /* plateau aligné à la main sur la position 0 avant la mise sous tension */
@@ -280,7 +269,6 @@ static void abort_command(uint8_t why)
     }
     phase_count = 0U;
     phase_index = 0U;
-    step_count = 0U;
     referenced = 0U;
     result = why;
 }
@@ -360,7 +348,7 @@ static uint8_t start_command(uint8_t cmd, uint8_t param)
     return 0U;
 }
 
-/* Commande venant de l'extérieur : refusée si un mouvement ou un test est en cours. */
+/* Commande venant de l'extérieur (CAN ou bouton) : refusée si un mouvement est en cours. */
 static uint8_t request(uint8_t cmd, uint8_t param)
 {
     if (ParkingHigh_IsBusy() != 0U)
@@ -368,39 +356,6 @@ static uint8_t request(uint8_t cmd, uint8_t param)
         return CODE_OCCUPE;
     }
     return start_command(cmd, param);
-}
-
-/* Test au banc : ParkingHigh_Process lance chaque étape quand la précédente est finie. */
-static uint8_t start_test(const Step *test, uint8_t count)
-{
-    uint8_t code;
-
-    if (ParkingHigh_IsBusy() != 0U)
-    {
-        return CODE_OCCUPE;
-    }
-    for (uint8_t i = 0U; i < count; i++)
-    {
-        steps[i] = test[i];
-    }
-    code = start_command(test[0].command, test[0].param);
-    if (code == 0U)
-    {
-        step_count = count;
-        step_index = 1U;
-    }
-    return code;
-}
-
-/* Place 1-7 -> niveau 1, place 8-14 -> niveau 2 ; position 1 à 7 sur le plateau. */
-static uint8_t place_level(uint8_t place)
-{
-    return (uint8_t)(1U + ((place - 1U) / PARKING_PLACES_PER_LEVEL));
-}
-
-static uint8_t place_position(uint8_t place)
-{
-    return (uint8_t)(1U + ((place - 1U) % PARKING_PLACES_PER_LEVEL));
 }
 
 HAL_StatusTypeDef ParkingHigh_Init(I2C_HandleTypeDef *hi2c)
@@ -447,18 +402,6 @@ void ParkingHigh_Process(void)
         {
             abort_command(RES_DEFAUT);
         }
-        return;
-    }
-
-    if (step_index < step_count)
-    {
-        if (start_command(steps[step_index].command, steps[step_index].param) != 0U)
-        {
-            step_count = 0U;
-            result = RES_DEFAUT;                                            /* étape refusée : test abandonné */
-            return;
-        }
-        step_index++;
     }
 }
 
@@ -512,7 +455,7 @@ uint8_t ParkingHigh_Result(void)
 
 uint8_t ParkingHigh_IsBusy(void)
 {
-    return ((phase_index < phase_count) || (step_index < step_count)) ? 1U : 0U;
+    return (phase_index < phase_count) ? 1U : 0U;
 }
 
 void ParkingHigh_Read(uint8_t *level, uint8_t *position, uint8_t *arm, uint8_t *is_referenced)
@@ -521,64 +464,4 @@ void ParkingHigh_Read(uint8_t *level, uint8_t *position, uint8_t *arm, uint8_t *
     *position = current_position;
     *arm = arm_state;
     *is_referenced = referenced;
-}
-
-uint8_t ParkingHigh_PrepareStore(void)
-{
-    const Step test[] =
-    {
-        { CMD_HOME, 0U },
-        { CMD_EXTEND, 0U }                                                  /* bras déployé à l'entrée */
-    };
-
-    return start_test(test, (uint8_t)(sizeof(test) / sizeof(test[0])));
-}
-
-uint8_t ParkingHigh_Store(uint8_t place)
-{
-    if ((place < 1U) || (place > PARKING_PLACE_COUNT))
-    {
-        return CODE_INVALIDE;
-    }
-
-    const Step test[] =
-    {
-        { CMD_LIFT, 0U },                                                   /* voiture posée sur le bras : monte de 5 tours avant de rétracter */
-        { CMD_RETRACT, 0U },
-        { CMD_LEVEL, place_level(place) },                                  /* avec la voiture : au-dessus du plancher */
-        { CMD_POSITION, place_position(place) },
-        { CMD_EXTEND, 0U },
-        { CMD_LOWER, 0U },                                                  /* la voiture se pose */
-        { CMD_RETRACT, 0U },
-        { CMD_POSITION, 0U },
-        { CMD_LEVEL, 0U }
-    };
-
-    return start_test(test, (uint8_t)(sizeof(test) / sizeof(test[0])));
-}
-
-uint8_t ParkingHigh_Retrieve(uint8_t place)
-{
-    if ((place < 1U) || (place > PARKING_PLACE_COUNT))
-    {
-        return CODE_INVALIDE;
-    }
-
-    const Step test[] =
-    {
-        { CMD_LEVEL, place_level(place) },                                  /* vide : 3 tours sous le plancher */
-        { CMD_POSITION, place_position(place) },
-        { CMD_EXTEND, 0U },
-        { CMD_LIFT, 0U },                                                   /* soulève la voiture */
-        { CMD_RETRACT, 0U },
-        { CMD_LEVEL, 1U },                                                  /* sortie, avec la voiture : au-dessus du niveau 1 */
-        { CMD_POSITION, 0U },
-        { CMD_EXTEND, 0U },
-        { CMD_LOWER, 0U },
-        { CMD_RETRACT, 0U },
-        { CMD_POSITION, 0U },
-        { CMD_LEVEL, 0U }
-    };
-
-    return start_test(test, (uint8_t)(sizeof(test) / sizeof(test[0])));
 }

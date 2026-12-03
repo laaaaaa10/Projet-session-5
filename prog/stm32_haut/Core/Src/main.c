@@ -129,8 +129,8 @@ int main(void)
   (void)T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
   Noeud_Init(HAL_GetTick());
   ParkingHighCan_Init();                                          /* T08 à T10 par CAN : commandes 0x100 / 0x110 / 0x120, arrêts, réarmement */
+  (void)ParkingHigh_Home();                                       /* mise sous tension : bras rétracté, position 0, niveau 0 (départ de T11 / T12) */
   uint8_t button_before = 0U;
-  uint8_t test_step = 0U;                                         /* test du bouton bleu : 0 = Home + bras déployé, 1 = voiture posée */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -149,23 +149,9 @@ int main(void)
     ParkingHighCan_Task();
 
     uint8_t button = (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET) ? 1U : 0U;
-    if ((button != 0U) && (button_before == 0U) && (ParkingHigh_IsBusy() == 0U))   /* test : appui sur le bouton bleu */
+    if ((button != 0U) && (button_before == 0U))                  /* bouton bleu : Home après un arrêt d'urgence, ignoré pendant un mouvement */
     {
-      if (test_step == 0U)
-      {
-        (void)ParkingHigh_PrepareStore();                         /* 1er appui : Home + bras déployé à l'entrée */
-        test_step = 1U;
-      }
-      else if (test_step == 1U)
-      {
-        (void)ParkingHigh_Store(6U);                              /* 2e appui : voiture sur le bras -> place 1 à 14 */
-        test_step = 2U;
-      }
-      else
-      {
-        (void)ParkingHigh_Retrieve(3U);
-        test_step = 0U;                                         /* 3e appui : récupérer la voiture de la place 1 à 14 */
-      }
+      (void)ParkingHigh_Home();
     }
     button_before = button;
 

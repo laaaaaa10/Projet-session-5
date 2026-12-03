@@ -15,10 +15,14 @@ CanEsa_Init(&hcan1, false);                                    // code de Willia
 T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
 Noeud_Init(HAL_GetTick());
 ParkingHighCan_Init();                                         // T08 à T10 par CAN (après Noeud_Init)
-// dans while(1) : Noeud_Tache, T07_Tache, CanEsa_Tache, ParkingHigh_Process, ParkingHighCan_Task, puis le test du bouton bleu
+ParkingHigh_Home();                                            // mise sous tension : Home automatique
+// dans while(1) : Noeud_Tache, T07_Tache, CanEsa_Tache, ParkingHigh_Process, ParkingHighCan_Task, puis le bouton bleu
 ```
 - Rien n'est bloquant : `ParkingHigh_Process()` fait avancer le mouvement en cours à chaque tour de boucle. La boucle ne doit jamais attendre (pas de HAL_Delay, pas de while d'attente), sinon les moteurs pas-à-pas font des pas en trop et le heartbeat de William s'arrête.
-- Test sans CAN (main.c, USER CODE 3) : 1er appui sur le bouton bleu B1 = Home + bras déployé à l'entrée ; poser la voiture sur le bras ; 2e appui = `ParkingHigh_Store(6U)` ; 3e appui = `ParkingHigh_Retrieve(3U)`. Mettre la même place dans les deux pour reprendre la voiture déposée. Un appui pendant un mouvement est ignoré. Le bouton marche aussi avec le CAN branché (même règle : une seule commande à la fois).
+- Qui fait quoi : l'ordre des étapes d'un dépôt = T11 (Edwin, modules/depot.py + modules/entree.py sur le Pi) ; d'un retrait = T12 (Sedrick, modules/retrait.py) ; ils envoient une commande CAN à la fois. Comment chaque étape bouge les moteurs (capteurs, hauteurs, pas, vitesses, bras, arrêt, Home) = T08 / T09 / T10 = ce code (parking_high.c), exécuté à chaque commande reçue. Les séquences de banc (PrepareStore / Store / Retrieve) sont retirées : leur ordre, validé au banc, est maintenant celui de T11 et T12 (3 déc.).
+- Mise sous tension : Home automatique (bras rétracté, position 0, niveau 0 = capteur du bas + 250) : l'état de départ exigé par T11 et T12, rien à appuyer. Les moteurs bougent tout seuls au démarrage : fourche vide, mains hors du trajet, plateau aligné à la main sur la position 0 (sinon Home le croit à 0).
+- Bouton bleu B1 (main.c, USER CODE 3) : `ParkingHigh_Home()`, seulement après un arrêt d'urgence (ou redémarrer la carte, ou 0x050 du Pi). Ignoré pendant un mouvement.
+- Essai sans l'application complète : `prog/rpi/essais/essai_depot.py` (Edwin) fait un vrai dépôt T11 sur can0 (IR simulé par une case à cocher).
 
 ## Commandes (parking_high.c) : les mêmes que celles de T11 / T12 par CAN
 Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seule à la fois. `ParkingHigh_Result()` donne RES_ACCEPTEE (en cours), RES_TERMINEE, RES_INTERROMPUE (arrêt) ou RES_DEFAUT. `ParkingHigh_Read()` donne le niveau, la position, l'état du bras (0 inconnu, 1 rétracté, 2 déployé, 3 en mouvement) et « référencé ».
@@ -35,8 +39,8 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 
 - Codes de refus : 0x01 bras pas rétracté, 0x02 occupé, 0x03 paramètre invalide (comme le simulateur d'Edwin) ; 0x04 pas référencé (Home d'abord), 0x05 plateau perdu (ces deux-là sont à nous : à confirmer avec le protocole v1.6).
 - Hauteurs : la carte sait si la fourche porte une voiture (après soulever = oui, après abaisser = non). C'est ce qui choisit « au-dessus » ou « en dessous » pour `GoToLevel` : rien à changer chez Edwin et Sedrick.
-- Tests au banc (`ParkingHigh_PrepareStore`, `ParkingHigh_Store(place)`, `ParkingHigh_Retrieve(place)`) : ils enchaînent ces commandes, une après l'autre, dans l'ordre de la spec (dépôt : soulève de 5 tours, rétracte, niveau, position, déploie, abaisse, rétracte, position 0, niveau 0 ; retrait : niveau, position, déploie, soulève, rétracte, niveau 1, position 0, déploie, abaisse, rétracte, position 0, niveau 0). Mêmes mouvements de moteur que l'ancienne version bloquante, sauf au niveau 0 (2 déc. : 250 demi-pas au-dessus du capteur du bas, puis 5 tours avant de rétracter avec la voiture).
-- À l'entrée, c'est « soulever » (5 tours) qui dit à la carte que la voiture est sur la fourche : `Store` commence par là, comme T11 (déployer, soulever, rétracter).
+- Dépôt (T11) : billet confirmé -> lectures, bras déployé à l'entrée -> barrière ouverte -> voiture poussée sur la fourche -> barrière fermée -> soulève (5 tours), rétracte, niveau, position, déploie, abaisse, rétracte, position 0, niveau 0. Retrait (T12, ordre_sortie="elevation_rotation") : niveau, position, déploie, soulève, rétracte, niveau 1, position 0, déploie, abaisse, rétracte, niveau 0. Mêmes mouvements de moteur que les anciens Store / Retrieve (traces identiques).
+- À l'entrée, c'est « soulever » (5 tours) qui dit à la carte que la voiture est sur la fourche.
 
 ## Arrêt (ParkingHigh_Stop)
 - Appelable en interruption. Coupe tout de suite les deux moteurs pas-à-pas et freine le bras (`Stepper_EmergencyStop(1U)`, `DriveMotor_EmergencyStop(1U)`). Au tour suivant, `ParkingHigh_Process()` note RES_INTERROMPUE et abandonne le test en cours.
@@ -59,9 +63,9 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 - Arrêt (0x001 à 0x004 ou action 0) : tout s'arrête, la commande en cours reçoit « interrompue », puis tout est refusé (code 0x04) jusqu'au réarmement 0x050. L'action 0 répond « terminée » avec sa propre séquence.
 - Motifs de refus du réarmement (0x051, 3e octet) : 1 trame invalide, 2 heartbeat du RPi absent, 3 mouvement ou arrêt en cours, 4 plateau perdu (arrêté pendant une rotation : remettre le plateau à la main sur la position 0, puis reset). Mêmes octets que la Borne de Sedrick (0x053), motifs propres au HAUT.
 - Avant le réarmement : regarder la fourche. Home rétracte le bras tout de suite : une voiture à moitié soulevée doit être enlevée à la main avant.
-- Perte du RPi (heartbeat 0x040 absent 1,5 s, `Noeud_RpiEnLigne()` de William) : arrêt, puis 0x001 [4, 7, 1] et 0x010 [7, 1, 2, 0] une seule fois, comme la Borne (0x003 / 0x012). Le retour du heartbeat ne réarme pas : il faut 0x050.
+- Perte du RPi (heartbeat 0x040 absent 1,5 s, `Noeud_RpiEnLigne()` de William) PENDANT un mouvement : arrêt, puis 0x001 [4, 7, 1] et 0x010 [7, 1, 2, 0] une seule fois, comme la Borne (0x003 / 0x012) ; réarmement obligatoire. Au repos : rien ne change, la carte reste référencée (redémarrer l'application du Pi ne demande pas de nouveau Home).
 - Boîtes d'émission CAN pleines : les réponses attendent dans une file de 8 et partent dans l'ordre au tour suivant.
-- Rien ne bouge au démarrage : pas référencé tant que 0x050 (avec le RPi en ligne) ou le 1er appui du bouton n'a pas fait Home. Aucun code du RPi n'envoie encore 0x050 : à ajouter chez Edwin / Sedrick (avant T11 / T12), ou faire le 1er appui du bouton.
+- Démarrage : Home automatique (voir plus haut). 0x050 du Pi (bouton « Référencer les moteurs » de Sedrick) : déjà référencé -> accepté, rien ne bouge ; après un arrêt -> Home.
 - Pas de réponse finale pour le Home du réarmement : lire 0x200 (référence 2 = fini).
 - Essayé sur PC avec les vrais T11 (depot.py) et T12 (retrait.py) contre parking_high.c + parking_high_can.c et le monde simulé : dépôts places 1, 10, 14 et retrait place 10 complets, trames exactes, arrêts, réarmement, perte du RPi, boîtes pleines.
 
@@ -127,5 +131,6 @@ ClickBoard TCA6416A, 3 capteurs inductifs : `INDUCTIVE_PIN_1` à `3` = 7, 6, 5 p
 - Heartbeat 0x041 : noeud.c de William envoie toujours « prêt » (1), même en mouvement ou arrêté. T11 / T12 l'acceptent, mais l'état réel (2 occupé, 3 arrêt verrouillé) demande un crochet dans son noeud.c : à lui demander.
 - Hauteur à l'arrivée à un niveau et ordre à l'entrée : à valider avec Edwin et Sedrick (le code suit ta spec).
 - Référence avec les fins de course (ESA-09, TI-02) : pas de capteur de rotation branché.
-- 0x050 envoyé par le RPi avant un dépôt ou un retrait (sinon : bouton bleu pour le premier Home).
+- T12 dans l'application du Pi : `creer_module_t12` (application/integration_t12.py) renvoie encore « Retrait indisponible » ; seuls les bancs de Sedrick lancent T12, maintenant avec `ordre_sortie="elevation_rotation"` (ton ordre). Le raccordement final (T04 / T06 / T13) reste à Sedrick : y garder cet ordre.
+- T11 dans l'application : démarre seulement quand le détecteur IR d'entrée (sur ce STM32 : 0x302 -> 0x311, 0x310) voit passer la voiture (modules/entree.py d'Edwin). Pas encore écrit sur le HAUT (William l'avait dans sa liste « reste ») : sans lui, l'entrée est refusée (« détecteur IR d'entrée indisponible »).
 - Tester sur la carte ; mesurer le temps réel du bras ; chronométrer niveau 0 -> 2 (moins de 30 s demandé par T11 / T12).

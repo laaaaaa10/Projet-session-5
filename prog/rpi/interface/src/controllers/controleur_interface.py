@@ -62,6 +62,7 @@ class ControleurInterface(QObject):
         self.evenements = evenements
         self.session = Session()
         self.compteur_depot = 0
+        self.barriere_annoncee = False              # T03 : page « Avancez votre véhicule » montrée
 
         # Disponibilité de la borne
         self.lecteur_pret = False                   # T02 : lecteur RFID ouvert
@@ -206,6 +207,8 @@ class ControleurInterface(QObject):
         if s.operation != OPERATION_DEPOT or transaction_id != s.transaction_id:
             return
         self.f.ecran_depot.afficher(s.place, transaction_id)
+        self.f.ecran_depot.afficher_etat("Préparation de l’ascenseur…")   # fourche d'abord, barrière fermée
+        self.barriere_annoncee = False
         self.f.afficher_ecran("depot")
         self.minuterie_operation.start()
         self.evenements.billet_confirme.emit(transaction_id, s.place)
@@ -407,8 +410,13 @@ class ControleurInterface(QObject):
         if (s.operation != OPERATION_DEPOT or not s.en_cours
                 or entree.transaction_id != s.transaction_id):
             return False
+        if entree.etape == EtapeEntree.PREPARATION:
+            return True                             # fourche en cours de déploiement
         if entree.etape == EtapeEntree.BARRIERE_OUVERTE:
-            return True                             # page « Avancez votre véhicule » (billet_confirme)
+            if not self.barriere_annoncee:
+                self.f.ecran_depot.afficher(s.place, s.transaction_id)   # « Avancez votre véhicule »
+                self.barriere_annoncee = True
+            return True
         if entree.etape == EtapeEntree.REFUSEE:
             self.etat_operation(ETAT_ERREUR, f"Entrée impossible : {entree.derniere_raison}.\n"
                                              "Contactez le personnel.")
