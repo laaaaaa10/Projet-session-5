@@ -3,6 +3,31 @@
 Adaptation et intégration : Sedrick Noiseux.
 Base : version sans moteurs `9ecd76b` réunie avec le firmware CAN de Javier `dce7fdf`.
 
+## Diagnostic des arrêts et conservation du premier motif
+
+**66 tests et 13 sous-tests réussis**, aucun test ignoré, sur cinq fichiers :
+
+| Tests (préfixe `prog/tests/`) | Résultat |
+| --- | --- |
+| `test_moteurs_reels.py`, `test_t12_cadence_can.py` | 27 tests, 4 sous-tests |
+| `test_borne_moteurs.py` | 5 tests |
+| `test_t12_peripheriques.py` | 17 tests, 9 sous-tests |
+| `test_borne_persistante.py` | 17 tests |
+
+Les tests Qt tournent dans des processus séparés avec Mosquitto local et des
+doubles CAN. Un arrêt externe injecté pendant le soulèvement reste visible dans
+le panneau opérateur après la cascade d'arrêts T13 ; le fichier garde la trame,
+le premier motif et le mouvement interrompu. Les tests vérifient aussi que le
+retour des heartbeats ne réarme pas, qu'un journal défaillant n'empêche pas
+l'arrêt, et qu'un nouveau référencement explicite ouvre un nouveau diagnostic.
+Le parcours dépôt/paiement/retrait et la persistance ont également été vérifiés.
+
+Le journal réel `paiement-20261203-173252-dlckypy3` montre l'arrêt 4,704 s après
+la commande de soulèvement, mais ne contient pas les réceptions CAN nécessaires
+pour identifier son premier déclencheur. **Cause réelle encore indéterminée** ;
+ce correctif ne constitue pas une validation matérielle ni une correction prouvée
+du déclencheur. Guide : [DIAGNOSTIC_ARRET_MOTEURS.md](DIAGNOSTIC_ARRET_MOTEURS.md).
+
 ## Clôture après récupération manuelle d'un véhicule
 
 **60 tests réussis**, sans test ignoré, sur les outils de résolution et T04.

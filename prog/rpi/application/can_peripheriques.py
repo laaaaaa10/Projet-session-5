@@ -116,7 +116,8 @@ class PortPeripheriques:
             self.publier({'type': 'CAN_EMISSION_ECHOUEE', 'ident': ident,
                           'erreur': str(e)})
             raise  # ni répétition automatique ni impression différée après panne
-        self.publier({"type": "CAN_PERIPHERIQUE", "ident": ident, "donnees": d.hex(' ')})
+        self.publier({'a_monotone': self.horloge(), "type": "CAN_PERIPHERIQUE",
+                      'direction': 'TX', "ident": ident, "donnees": d.hex(' ')})
 
     def diagnostic(self):
         with self._verrou:

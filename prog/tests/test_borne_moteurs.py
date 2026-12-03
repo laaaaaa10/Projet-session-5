@@ -2,6 +2,7 @@
 Adaptation et intégration : Sedrick Noiseux.
 """
 import os
+import json
 from pathlib import Path
 from queue import SimpleQueue, Empty
 from tempfile import TemporaryDirectory
@@ -185,6 +186,30 @@ class TestsBorneMoteurs(unittest.TestCase):
         self.b.bouton_arret.click()
         self.attendre(lambda: self.b.service.etat == 'ARRET_VERROUILLE')
         self.assertFalse(self.b.securite_moteurs.pret)
+        self.assertEqual(self.b.securite_moteurs.diagnostic()['premier_arret']['source'], 'OPERATEUR')
+
+    def test_cause_arret_externe_pendant_prise_visible_et_journalisee_apres_arret_t13(self):
+        self.confirmer_depot()
+        self.b.ecran.page_billet._bouton_confirmer.click()
+        self.attendre(lambda: self.b.services.entree.barriere.est_ouverte() is True)
+        self.physique.bloquer_fin = True
+        self.b.injecter('avance')
+        self.attendre(lambda: self.b.securite_moteurs.mouvement is not None
+                      and self.b.securite_moteurs.mouvement['accepte'] is not None)
+        self.physique.recevoir(0x003, [4, 7, 1])
+        self.attendre(lambda: self.b.service.etat == 'ARRET_VERROUILLE')
+        self.b.panneau_operateur()
+        self.attendre(lambda: 'Cause initiale de l’arrêt : Arrêt CAN 0x003 [04 07 01]'
+                      in self.b.statut_moteurs.text())
+        self.assertFalse(self.b.securite_moteurs.pret)
+        traces = [json.loads(l) for l in (self.b.dossier / 'peripheriques.jsonl').read_text().splitlines()]
+        initial = [e for e in traces if e['type'] == 'ARRET_MOTEURS'
+                   and e.get('premier') and e.get('ident') == 0x003]
+        self.assertEqual(len(initial), 1)
+        self.assertEqual(initial[0]['contexte']['mouvement']['id'], 0x200)
+        self.assertTrue(any(e['type'] == 'CAN_MOTEURS_RECU' and e['ident'] == 0x003 for e in traces))
+        self.assertTrue(any(e['type'] == 'SUIVI' and e.get('erreur_t11') for e in traces))
+        self.assertEqual(self.nb_evenement('DEBUT_FACTURATION'), 0)
 
     def test_depot_paiement_retrait_moteurs_et_confirmations_operateur(self):
         self.confirmer_depot()

@@ -5,12 +5,16 @@ Commandes existantes de Javier (parking_high_can.c), aucun simulateur moteur.
 Les événements 310/311 opérateur sont locaux, jamais émis sur le bus physique.
 """
 from threading import RLock
+import logging
 
 from application.can_peripheriques import PortPeripheriques, verifier_emission
 
 MOTEURS = {0x100: (0, 1, 2, 3, 4), 0x110: (0, 1, 2), 0x120: (0, 1, 2, 3)}
 ETATS = {0x200: 5, 0x210: 4, 0x220: 4}
 LECTURES = {0x100: 2, 0x110: 2, 0x120: 3}
+JOURNAL = logging.getLogger(__name__)
+TRACES_MOTEURS = frozenset((*range(0x001, 0x005), *range(0x010, 0x014),
+                          *range(0x040, 0x044), 0x051, 0x053, *ETATS, 0x300, 0x301))
 
 
 def verifier_commande(ident, d):
@@ -93,6 +97,15 @@ class CanMoteurs:
 
     def _recevoir(self, ident, data):
         d = bytes(data)
+        # Sedrick Noiseux : dater la réception, avant validation et propagation.
+        # Les anciennes traces CAN_PERIPHERIQUE ne contenaient que les émissions.
+        if ident in TRACES_MOTEURS:
+            try:
+                self.port.publier({'a_monotone': self.port.horloge(),
+                    'type': 'CAN_MOTEURS_RECU', 'direction': 'RX',
+                    'ident': ident, 'donnees': d.hex(' ')})
+            except Exception:
+                JOURNAL.exception('Journalisation CAN impossible (0x%03X)', ident)
         if ident in (0x310, 0x311):
             return  # la rampe de CE profil appartient exclusivement à l'opérateur
         if ident == 0x320 and (len(d) != 2 or int.from_bytes(d, 'little') > 4095):

@@ -139,7 +139,7 @@ class BorneMoteurs(BancPeripheriques):
 
     def injecter(self, action):
         if action.strip().lower() == 'arret':
-            self.securite_moteurs.arreter()  # immédiat, sans attendre le travailleur
+            self.securite_moteurs.arreter('Arrêt demandé par l’opérateur', source='OPERATEUR')
         super().injecter(action)
 
     def _franchissement_simule(self, numero, place):
@@ -168,7 +168,10 @@ class BorneMoteurs(BancPeripheriques):
                 'ATTENTE_RETRAIT_MANUEL': 'Retour terminé. Retirer la voiture, puis confirmer « Voiture retirée ».',
                 'RETOUR_NIVEAU_0': 'Retour mécanique en cours. Attendre sa fin avant de retirer la voiture.',
             }.get(phase, '')
-            texte = (f"{erreur or s.incident or 'Références CAN confirmées'}\n"
+            cause = s.diagnostic()['premier_arret']
+            statut = ('Cause initiale de l’arrêt : ' + cause['raison'] if cause else
+                      erreur or s.incident or 'Références CAN confirmées')
+            texte = (f"{statut}\n"
                 f"Dépôt : {self.services.depot.obtenir_etat()} — Retrait : {phase}\n{consigne}\n{message}")
             if texte != self.statut_moteurs.text():
                 self.statut_moteurs.setText(texte)

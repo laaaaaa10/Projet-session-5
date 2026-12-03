@@ -4,7 +4,9 @@ Adaptation et intégration : Sedrick Noiseux.
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+import json
 import unittest
+from unittest.mock import Mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'rpi'), str(Path(__file__).resolve().parents[1])]
 from application.can_moteurs import CanMoteurs, PortMoteurs
@@ -175,6 +177,91 @@ class TestsMoteursReels(unittest.TestCase):
         self.c.recevoir(0x301, [1, 0, 1, 1])
         self.c.recevoir(0x301, [1, 128, 2, 1])
         self.assertEqual(len(recues), 1)
+
+    def test_premiere_cause_survit_aux_arrets_t11_t13_et_aux_heartbeats_revenus(self):
+        self.referencer()
+        self.can.envoyer(0x100, bytes([6, 3, 0]))
+        self.c.recevoir(0x200, [6, 1, 0, 0, 2])
+        self.t += 1.6
+        self.s.actualiser()
+        cause = self.s.incident
+        initial = self.s.diagnostic()['premier_arret']
+        self.assertIn('Surveillance perdue', cause)
+        self.assertEqual(initial['contexte']['mouvement']['seq'], 6)
+        self.assertEqual(initial['contexte']['heartbeats']['041']['age_s'], 1.6)
+        self.can.envoyer(0x004, bytes([1, 6, 0]))
+        self.c.recevoir(0x200, [6, 3, 0, 0, 0])
+        self.observations()
+        self.s.actualiser()
+        self.assertEqual(self.s.incident, cause)
+        self.assertEqual(self.s.diagnostic()['premier_arret'], initial)
+        self.assertFalse(self.s.pret)
+        self.assertIsNone(self.s.mouvement)
+
+    def test_arret_carte_garde_charge_utile_avant_interruption_moteur_et_arret_pi(self):
+        self.referencer()
+        traces = []
+        self.can.port.horloge = lambda: self.t
+        self.can.port.publier = traces.append
+        self.c.recevoir(0x003, [4, 7, 1])
+        cause = self.s.incident
+        self.c.recevoir(0x012, [7, 1, 2, 0])
+        self.can.envoyer(0x004, bytes([1, 6, 0]))
+        self.c.recevoir(0x200, [6, 3, 0, 0, 0])
+        premier = self.s.diagnostic()['premier_arret']
+        self.assertEqual((premier['source'], premier['ident'], premier['donnees']),
+                         ('CAN_RECU', 0x003, '04 07 01'))
+        self.assertEqual(self.s.incident, cause)
+        self.assertEqual(sum(e.get('premier', False) for e in traces), 1)
+        self.assertEqual(traces[0]['type'], 'CAN_MOTEURS_RECU')
+        self.assertEqual(traces[0]['a_monotone'], self.t)
+        self.assertEqual(traces[1]['type'], 'ARRET_MOTEURS')
+        self.assertTrue(any(e.get('direction') == 'TX' for e in traces))
+        json.dumps(traces)  # le diagnostic complet est sérialisable par Qt/MQTT
+
+    def test_arret_application_ne_se_presente_pas_comme_un_appui_operateur(self):
+        self.referencer()
+        self.can.envoyer(0x004, bytes([1, 6, 0]))
+        self.assertEqual(self.s.diagnostic()['premier_arret']['source'], 'CAN_EMIS')
+        self.assertNotIn('opérateur', self.s.incident)
+
+    def test_nouvelle_cause_seulement_apres_reference_locale_explicitement_demandee(self):
+        self.referencer()
+        self.c.recevoir(0x003, [4, 7, 1])
+        ancien = self.s.diagnostic()['premier_arret']
+        self.s.diagnostic()['premier_arret']['raison'] = 'modification extérieure'
+        self.assertEqual(self.s.diagnostic()['premier_arret'], ancien)
+        self.can.rampe = True
+        with self.assertRaises(RuntimeError):
+            self.s.referencer()
+        self.assertEqual(self.s.diagnostic()['premier_arret'], ancien)
+        self.referencer()
+        self.assertIsNone(self.s.diagnostic()['premier_arret'])
+        self.s.arreter('Arrêt demandé par l’opérateur', source='OPERATEUR')
+        self.assertEqual(self.s.diagnostic()['premier_arret']['source'], 'OPERATEUR')
+
+    def test_journal_defaillant_n_empeche_ni_arret_ni_distribution_can(self):
+        self.referencer()
+        recues = []
+        self.can.abonner([0x200], lambda i, d: recues.append((i, d)))
+        self.can.port.publier = Mock(side_effect=OSError('journal indisponible'))
+        with self.assertLogs(level='ERROR'):
+            self.c.recevoir(0x200, [6, 3, 0, 0, 0])
+        self.assertFalse(self.s.pret)
+        self.assertEqual(self.c.envoyees[-1], (0x004, bytes([1, 6, 0])))
+        self.assertEqual(recues, [(0x200, bytes([6, 3, 0, 0, 0]))])
+
+    def test_ir_refuse_reste_visible_dans_journal_sans_atteindre_t11(self):
+        self.referencer()
+        traces, recues = [], []
+        self.can.port.publier = traces.append
+        self.can.abonner([0x301], lambda i, d: recues.append((i, d)))
+        self.c.recevoir(0x301, [0, 0, 1, 0])
+        self.assertEqual(recues, [])
+        self.assertFalse(self.s.pret)
+        self.assertEqual(traces[0]['donnees'], '00 00 01 00')
+        self.can.envoyer(0x004, bytes([1, 6, 0]))
+        self.assertIn('IR places invalide', self.s.incident)
 
 
 class TestsDepotStrict(unittest.TestCase):

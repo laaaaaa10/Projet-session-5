@@ -334,12 +334,13 @@ class BancPeripheriques(BancEcran):
         if self._started:
             depot = self.services.depot
             radar = self.services.radar
-            signature = (depot.etape, depot.depot_confirme, radar.est_disponible(),
+            signature = (depot.etape, depot.depot_confirme, depot.derniere_erreur, radar.est_disponible(),
                          radar.derniere_erreur, self.ecran.controleur.veille.en_veille)
             if signature != self._signature:
                 self._signature = signature
                 self.tracer({'type': 'SUIVI', 'T11': depot.etape.value,
                              'depot_confirme': depot.depot_confirme, 'place': depot.place,
+                             'erreur_t11': depot.derniere_erreur,
                              'radar_disponible': radar.est_disponible(), 'radar_erreur': radar.derniere_erreur,
                              'veille': self.ecran.controleur.veille.en_veille})
                 if depot.etape.value == 'dépôt' and self.places_reelles and not getattr(self, 'moteurs_reels', False):
@@ -353,7 +354,7 @@ class BancPeripheriques(BancEcran):
             if self._journal is not None:
                 self._journal.write(ligne + '\n')
                 self._journal.flush()
-            if e['type'] != 'CAN_PERIPHERIQUE' or e.get('ident') not in (0x302, 0x340):
+            if e['type'] != 'CAN_MOTEURS_RECU' and (e['type'] != 'CAN_PERIPHERIQUE' or e.get('ident') not in (0x302, 0x340)):
                 self.afficher(ligne)
 
     def demarrer(self, *, afficher_fenetre=True, plein_ecran=True):
