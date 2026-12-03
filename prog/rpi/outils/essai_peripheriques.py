@@ -325,11 +325,11 @@ class BancPeripheriques(BancEcran):
             self.tracer(e)
             if e['type'] == 'FERMER':
                 self.ecran.close()
-            if e.get('phase') == 'ATTENTE_ABSENCE_PLACE' and self.places_reelles:
+            if e.get('phase') == 'ATTENTE_ABSENCE_PLACE' and self.places_reelles and not getattr(self, 'moteurs_reels', False):
                 self.afficher(f'ÉTAPE : retirer manuellement la voiture de la place {self.retrait.gestion.place} (30 s).')
             if e.get('phase') == 'ATTENTE_PRESENCE_SORTIE' and self.rampe_reelle:
                 self.afficher('ÉTAPE : placer la voiture devant l’IR de rampe, puis la retirer après sa détection.')
-            if e.get('phase') == 'ATTENTE_RETRAIT_MANUEL' and not self.rampe_reelle:
+            if e.get('phase') == 'ATTENTE_RETRAIT_MANUEL' and not self.rampe_reelle and not getattr(self, 'moteurs_reels', False):
                 self.afficher('IR RAMPE SIMULÉ : saisir sortie + Entrée pour confirmer le départ simulé.')
         if self._started:
             depot = self.services.depot
@@ -342,7 +342,7 @@ class BancPeripheriques(BancEcran):
                              'depot_confirme': depot.depot_confirme, 'place': depot.place,
                              'radar_disponible': radar.est_disponible(), 'radar_erreur': radar.derniere_erreur,
                              'veille': self.ecran.controleur.veille.en_veille})
-                if depot.etape.value == 'dépôt' and self.places_reelles:
+                if depot.etape.value == 'dépôt' and self.places_reelles and not getattr(self, 'moteurs_reels', False):
                     self.afficher(f'ÉTAPE : placer manuellement la voiture dans la place {depot.place} (30 s).')
         while True:
             try:
@@ -438,8 +438,8 @@ class BancPeripheriques(BancEcran):
                 self.journal_entrees = None
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, moteurs_reels=False):
+    parser = argparse.ArgumentParser(description='Borne avec moteurs CAN réels et confirmations opérateur de rampe.' if moteurs_reels else __doc__)
     parser.add_argument('--rampe', choices=('simulee', 'reelle'), default='simulee')
     parser.add_argument('--radar', choices=('reel', 'desactive'), default='reel')
     parser.add_argument('--rfid-simule', action='store_true')
@@ -451,6 +451,8 @@ def main(argv=None):
     parser.add_argument('--persistant', action='store_true', help='conserver les données entre démarrages')
     parser.add_argument('--donnees', type=Path, help='stockage durable (avec --persistant)')
     args, autres = parser.parse_known_args(argv)
+    if moteurs_reels and (args.places_simulees or args.barriere_simulee or args.rfid_simule or args.rampe != 'simulee'):
+        parser.error('Profil moteurs : places, barrière et RFID réels ; rampe par confirmations opérateur')
     if args.donnees and not args.persistant:
         parser.error('--donnees exige --persistant')
     donnees = (args.donnees or Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
@@ -462,7 +464,11 @@ def main(argv=None):
     except (ValueError, OSError) as e:
         parser.error(str(e))
     app = QApplication.instance() or QApplication([sys.argv[0]])
-    banc = BancPeripheriques(dossier, configuration=configuration, dossier_donnees=donnees,
+    classe = BancPeripheriques
+    if moteurs_reels:
+        from outils.borne_moteurs import BorneMoteurs
+        classe = BorneMoteurs
+    banc = classe(dossier, configuration=configuration, dossier_donnees=donnees,
         rfid_reel=not args.rfid_simule, options_lecteur=lecteur,
         places_reelles=not args.places_simulees, rampe_reelle=args.rampe == 'reelle',
         barriere_reelle=not args.barriere_simulee, radar_reel=args.radar == 'reel',

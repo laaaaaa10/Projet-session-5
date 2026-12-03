@@ -76,7 +76,7 @@ def importer_session(source, destination):
 
 def copier_version(source, base):
     """Version immuable du logiciel ; aucun fichier actif n'est embarqué."""
-    fichiers = [source / n for n in ('esa', 'esa-pi', 'esa-borne')]
+    fichiers = [source / n for n in ('esa', 'esa-pi', 'esa-borne', 'esa-borne-moteurs')]
     for sous in ('rpi', 'pc', 'commun'):
         fichiers += [p for p in (source / 'prog' / sous).rglob('*') if p.is_file()
                      and not any(n in p.relative_to(source).parts for n in ('__pycache__', '.venv', 'actives'))
@@ -93,7 +93,7 @@ def copier_version(source, base):
                 cible = stage / p.relative_to(source)
                 cible.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(p, cible)
-            for n in ('esa', 'esa-pi', 'esa-borne'):
+            for n in ('esa', 'esa-pi', 'esa-borne', 'esa-borne-moteurs'):
                 (stage / n).chmod(0o755)
             stage.rename(version)
         finally:
@@ -115,6 +115,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--importer-session', type=Path, help='dossier explicite d’un banc fermé')
     parser.add_argument('--sans-systeme', action='store_true', help='session seulement ; ni sudo, ni CAN, ni auto-login')
+    profil = parser.add_mutually_exclusive_group()
+    profil.add_argument('--moteurs-reels', dest='moteurs_reels', action='store_true', default=None)
+    profil.add_argument('--sans-moteurs', dest='moteurs_reels', action='store_false')
     parser.add_argument('--python', type=Path, default=Path.home() / '.venvs/esa-t13/bin/python')
     args = parser.parse_args(argv)
     if os.geteuid() == 0:
@@ -122,6 +125,9 @@ def main(argv=None):
     base = Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share'))) / 'esa'
     config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+    if args.moteurs_reels is None:
+        ancien = base / 'demarrer-borne.sh'
+        args.moteurs_reels = ancien.exists() and 'esa-borne-moteurs' in ancien.read_text()
     if not runtime.is_dir():
         parser.error('Session utilisateur absente')
     with (runtime / 'esa-pi-integration.lock').open('a') as verrou:
@@ -174,12 +180,14 @@ def main(argv=None):
             if any(c in str(p) for c in '\\"`$%\n\r'):
                 raise ValueError('Chemin non pris en charge : ' + str(p))
         lanceur = base / 'demarrer-borne.sh'
+        executable = 'esa-borne-moteurs' if args.moteurs_reels else 'esa-borne'
         ecrire_propre(lanceur, f'#!/bin/sh\n{MARQUE}\nexport ESA_PYTHON="{python}"\n'
-                      f'exec "{courant}/esa-borne" "$@"\n', MARQUE)
+                      f'exec "{courant}/{executable}" "$@"\n', MARQUE)
         lanceur.chmod(0o755)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from outils.lancer_borne import MARQUE as MARQUE_BUREAU, DEFAUTS
-        desktop = ('[Desktop Entry]\nType=Application\nName=ESA — sans moteurs\n'
+        nom_profil = 'moteurs réels' if args.moteurs_reels else 'sans moteurs'
+        desktop = (f'[Desktop Entry]\nType=Application\nName=ESA — {nom_profil}\n'
                    f'Exec="{lanceur}" --session --operateur\nTerminal=false\n{MARQUE_BUREAU}\n')
         mqtt = config / 'esa/pi-mqtt.json'
         mqtt.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +230,8 @@ def main(argv=None):
                 subprocess.run(['sudo', 'raspi-config', 'nonint', 'do_boot_behaviour', 'B4'], check=True)
         print(f'Application installée : {version}')
         print(f'Comptes et stationnements : {base / "borne-sans-moteurs"}')
-        print('MQTT conservé. Démarrage hors service, barrière réelle, moteurs et IR de rampe simulés.')
+        print('MQTT conservé. Moteurs réels : référencement local obligatoire, rampe confirmée par opérateur.'
+              if args.moteurs_reels else 'MQTT conservé. Démarrage hors service, barrière réelle, moteurs et IR de rampe simulés.')
         print('Prêt pour la prochaine session.' if args.sans_systeme else
               'Prêt pour le prochain démarrage. Quand la borne est libre : sudo reboot')
         return 0

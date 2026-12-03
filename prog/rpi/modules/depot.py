@@ -110,7 +110,7 @@ class GestionDepot:
     def __init__(self, can, stationnement, facturation,
                  delai_acceptation_s=DELAI_ACCEPTATION_S, delai_mouvement_s=DELAI_MOUVEMENT_S,
                  delai_ir_s=DELAI_IR_S, table_ir=indice_ir_par_defaut,
-                 horloge=time.monotonic, maintenant=datetime.now):
+                 horloge=time.monotonic, maintenant=datetime.now, resultats_stricts=False):
         """
         can           : objet avec envoyer(identifiant, donnees) (ServiceCAN).
         stationnement : ModeleStationnement partagé (place → occupée après IR).
@@ -127,6 +127,7 @@ class GestionDepot:
         self._table_ir = table_ir
         self._horloge = horloge
         self._maintenant = maintenant
+        self._resultats_stricts = resultats_stricts
         self._verrou = threading.RLock()     # trames CAN (autre fil) + mettre_a_jour (Qt)
         self._sequence = 0
         self._reinitialiser()
@@ -325,20 +326,38 @@ class GestionDepot:
                 or donnees[0] != cmd.sequence):
             return                                    # état spontané ou autre commande
         resultat = donnees[1]
+        # Adaptation et intégration : Sedrick Noiseux, branche moteurs réels.
+        # Aucun ACK seul, doublon ou état final incompatible ne valide un geste.
+        if self._resultats_stricts:
+            if len(donnees) != (5 if identifiant == ID_ELEVATION_ETAT else 4) or donnees[3] != 0:
+                self._defaut('Réponse moteur mal formée ou code défaut')
+                return
+            limite = self._delai_mouvement if cmd.acceptee else self._delai_acceptation
+            if self._horloge() - cmd.t_depart > limite:
+                self._defaut('Réponse moteur après échéance')
+                return
+            if resultat == RES_TERMINEE and not cmd.lecture:
+                attendu = (cmd.parametre if identifiant == ID_ROTATION_ETAT or identifiant == ID_ELEVATION_ETAT and cmd.action == ELEV_DEPLACER else
+                           (2 if cmd.action == BRAS_DEPLOYER else 1) if identifiant == ID_BRAS_ETAT else
+                           0 if cmd.action == ELEV_SOULEVER else self.niveau)
+                if not cmd.acceptee or donnees[2] != attendu or (identifiant == ID_ELEVATION_ETAT and donnees[4] != 2):
+                    self._defaut('Fin moteur sans acceptation ou position incompatible')
+                    return
         if resultat == RES_REFUSEE:
             self._defaut(f"{cmd.description} : refusée (code {donnees[3]})")
         elif resultat in (RES_INTERROMPUE, RES_DEFAUT):
             mot = "interrompue" if resultat == RES_INTERROMPUE else "défaut"
             self._defaut(f"{cmd.description} : {mot} (code {donnees[3]})")
-        elif cmd.lecture and resultat in (RES_ACCEPTEE, RES_TERMINEE):
+        elif cmd.lecture and resultat in ((RES_TERMINEE,) if self._resultats_stricts else (RES_ACCEPTEE, RES_TERMINEE)):
             probleme = self._verifier_lecture(identifiant, donnees)
             if probleme:
                 self._defaut(f"préparation : {probleme}")
             else:
                 self._lancer_suivante()
         elif resultat == RES_ACCEPTEE:
-            cmd.acceptee = True
-            cmd.t_depart = self._horloge()            # le délai de fin commence ici
+            if not cmd.acceptee:
+                cmd.acceptee = True
+                cmd.t_depart = self._horloge()        # un doublon ne repousse pas l'échéance
         elif resultat == RES_TERMINEE:
             fin_abaissement = cmd.identifiant == ID_ELEVATION_CMD and cmd.action == ELEV_ABAISSER
             if fin_abaissement and not self.depot_confirme:
@@ -380,6 +399,11 @@ class GestionDepot:
             pass                                      # le défaut est signalé de toute façon
 
     def _defaut(self, raison, place_en_defaut=False):
+        if self._resultats_stricts:
+            try:
+                self._can.envoyer(0x004, bytes([1, 6, 0]))
+            except Exception:
+                raison += ' ; arrêt CAN non transmis'
         self._arbitre.verrouiller(raison)
         self.etape = EtapeDepot.DEFAUT
         self.derniere_erreur = raison

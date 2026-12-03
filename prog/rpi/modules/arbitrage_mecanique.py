@@ -64,6 +64,12 @@ class ArbitreMecanique:
             self._sequence = (self._sequence + 1) % 255
             return self._sequence
 
+    @property
+    def sequences_restantes(self):
+        """Sedrick Noiseux : refuser une nouvelle opération AVANT son paiement."""
+        with self._verrou:
+            return max(0, 254 - self._utilisations) if self.sequences_sans_reemploi else 254
+
 
 def arbitre_du_can(can):
     """Un seul arbitre, même pour les doubles de ServiceCAN utilisés en test."""

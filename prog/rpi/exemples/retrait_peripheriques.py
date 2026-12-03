@@ -40,7 +40,7 @@ class RetraitPeripheriques(RetraitBancMQTT):
         self.journal = (Path(dossier_journal or dossier) / 'compte_rendu.jsonl').open('x', encoding='utf-8')
         self.liberation = LiberationPlace(gestion.modele, t04, Path(dossier) / 'liberations.sqlite3')
         self.incident = ''
-        self.noter('DEBUT', depot='PARCOURS_T03', moteurs='SIMULES')
+        self.noter('DEBUT', depot='PARCOURS_T03', moteurs='REELS' if simulateur is None else 'SIMULES')
 
     def demander(self, numero, id_demande):
         with self.admission:
@@ -78,7 +78,7 @@ class RetraitPeripheriques(RetraitBancMQTT):
             super()._injecter(action)
 
     def actualiser(self):
-        self.simulateur.actualiser()
+        self._actualiser_partenaire()
         for _ in range(8):
             try:
                 action = self.commandes.get_nowait()
@@ -101,6 +101,9 @@ class RetraitPeripheriques(RetraitBancMQTT):
                        montant=None if vue is None else vue.montant_centimes,
                        service=self.etat_service(), mqtt=self.supervision.transport.etat[0],
                        clotures=self.clotures())
+
+    def _actualiser_partenaire(self):
+        self.simulateur.actualiser()
 
     def fermer(self):
         if self._ferme:

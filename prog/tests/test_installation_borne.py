@@ -39,6 +39,18 @@ class TestsInstallationBorne(unittest.TestCase):
                 self.assertIn('--session --operateur', desktop.read_text())
                 self.assertIn('esa-borne', (data / 'esa/demarrer-borne.sh').read_text())
                 self.assertTrue(all(c.args[0][0] != 'sudo' for c in run.call_args_list))
+                # Activation réelle, réinstallation puis retour au profil sans
+                # moteurs : même stockage et même configuration MQTT.
+                base_args = ['--sans-systeme', '--python', '/usr/bin/python3']
+                self.assertEqual(installer_pi.main([*base_args, '--moteurs-reels']), 0)
+                lanceur = data / 'esa/demarrer-borne.sh'
+                self.assertIn('esa-borne-moteurs', lanceur.read_text())
+                self.assertEqual(installer_pi.main(base_args), 0)
+                self.assertIn('esa-borne-moteurs', lanceur.read_text())
+                self.assertEqual(comptes.read_text(), 'soldes à conserver')
+                self.assertEqual(json.loads(mqtt.read_text())['ESA_MQTT_HOTE'], 'mon-broker')
+                self.assertEqual(installer_pi.main([*base_args, '--sans-moteurs']), 0)
+                self.assertNotIn('esa-borne-moteurs', lanceur.read_text())
 
     def test_fichier_etranger_et_import_sur_donnees_existantes_refuses(self):
         with TemporaryDirectory() as tmp:

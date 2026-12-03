@@ -81,7 +81,7 @@ class BarriereInterverrouillee:
 
 class EntreeInterverrouillee(SequenceEntree):
     def __init__(self, barriere, depot, *, autoriser, capteurs, rampe_reelle,
-                 injecter, publier=lambda e: None):
+                 injecter, publier=lambda e: None, delai_total=120., moteurs_reels=False):
         super().__init__(barriere, depot)
         self.autoriser, self.capteurs = autoriser, capteurs
         self.rampe_reelle, self.injecter, self.publier = rampe_reelle, injecter, publier
@@ -91,6 +91,9 @@ class EntreeInterverrouillee(SequenceEntree):
         self.active, self.incident, self._fermeture = False, '', False
         self._compteur_source = None
         self._debut = None
+        # Adaptation et intégration : Sedrick Noiseux. Les mouvements réels
+        # mesurés jusqu'à 43 s exigent un budget distinct du banc virtuel.
+        self.delai_total, self.moteurs_reels = delai_total, moteurs_reels
 
     def preparer(self, transaction, place):
         with self._controle:
@@ -173,7 +176,7 @@ class EntreeInterverrouillee(SequenceEntree):
                     return
                 self._fermeture = False
                 self.etape = EtapeEntree.DEPOT_LANCE
-                self.publier({'type': 'ENTREE', 'etape': 'T11_SIMULE', 'place': self.place})
+                self.publier({'type': 'ENTREE', 'etape': 'T11_REEL' if self.moteurs_reels else 'T11_SIMULE', 'place': self.place})
             if self.active and self.depot.transaction_id == self.transaction_id:
                 if self.depot.etape == EtapeDepot.TERMINE:
                     self.terminees.add(self.transaction_id)
@@ -181,7 +184,7 @@ class EntreeInterverrouillee(SequenceEntree):
                     self.publier({'type': 'DEPOT_TERMINE', 'numero': self.transaction_id, 'place': self.place})
                 elif self.depot.etape in (EtapeDepot.DEFAUT, EtapeDepot.INTERROMPU):
                     self.interrompre(self.depot.derniere_erreur)
-            if self.active and time.monotonic() - self._debut > 120:
+            if self.active and time.monotonic() - self._debut > self.delai_total:
                 self.interrompre('Délai entrée/dépôt dépassé ; intervention requise')
 
     def interrompre(self, raison):

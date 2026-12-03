@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lance le profil intégré SANS moteurs, ou installe son démarrage de session.
+"""Lance la borne, sans moteurs par défaut ; --moteurs-reels active le CAN moteur.
 
 Aucun sudo, aucune modification de config.txt/SSH/auto-login. Le .desktop est
 réservé à ce banc. La configuration MQTT utilisateur est conservée si présente.
@@ -38,17 +38,18 @@ def configuration():
     return environnement
 
 
-def entree_bureau(racine=RACINE, *, persistant=False):
+def entree_bureau(racine=RACINE, *, persistant=False, moteurs_reels=False):
     # Chemins usuels du projet ; refus explicite des caractères qui demanderaient
     # deux niveaux d'échappement .desktop, jamais substitution dans un shell.
-    chemin = str(racine / ('esa-borne' if persistant else 'esa-pi'))
+    chemin = str(racine / ('esa-borne-moteurs' if moteurs_reels else 'esa-borne' if persistant else 'esa-pi'))
     if any(c in chemin for c in '\\"`$%\n\r='):
         raise ValueError('Chemin incompatible avec le lanceur .desktop')
-    return ('[Desktop Entry]\nType=Application\nName=ESA — intégration sans moteurs\n'
+    profil = 'moteurs réels' if moteurs_reels else 'intégration sans moteurs'
+    return (f'[Desktop Entry]\nType=Application\nName=ESA — {profil}\n'
             f'Exec="{chemin}" --session --operateur\nTerminal=false\n{MARQUE}\n')
 
 
-def installer(*, retirer=False, persistant=False):
+def installer(*, retirer=False, persistant=False, moteurs_reels=False):
     base = configuration_base()
     fichier = base.parent / 'autostart' / 'esa-pi-integration.desktop'
     if fichier.exists() and MARQUE not in fichier.read_text():
@@ -58,7 +59,7 @@ def installer(*, retirer=False, persistant=False):
             fichier.unlink()
         print('Démarrage automatique ESA désactivé ; configuration conservée.')
         return
-    texte = entree_bureau(persistant=persistant)
+    texte = entree_bureau(persistant=persistant, moteurs_reels=moteurs_reels)
     base.mkdir(parents=True, exist_ok=True)
     config = base / 'pi-mqtt.json'
     if not config.exists():
@@ -68,7 +69,8 @@ def installer(*, retirer=False, persistant=False):
     fichier.parent.mkdir(parents=True, exist_ok=True)
     fichier.write_text(texte)
     print(f'Démarrage de session installé : {fichier}')
-    print('Profil sans moteurs, données persistantes, démarrage hors service.' if persistant else
+    print('Profil moteurs réels, référencement local requis.' if moteurs_reels else
+          'Profil sans moteurs, données persistantes, démarrage hors service.' if persistant else
           'Profil sans moteurs, données de test neuves, HORS_SERVICE, aucun mouvement au lancement.')
     print('Actif à la prochaine ouverture de session graphique ; auto-login non modifié.')
 
@@ -94,11 +96,12 @@ def main(argv=None):
     choix.add_argument('--retirer-demarrage', action='store_true')
     parser.add_argument('--session', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--persistant', action='store_true')
+    parser.add_argument('--moteurs-reels', action='store_true')
     args, suite = parser.parse_known_args(argv)
     if args.installer_demarrage or args.retirer_demarrage:
         if suite:
             parser.error('Aucun argument de banc attendu pour l’installation')
-        installer(retirer=args.retirer_demarrage, persistant=args.persistant)
+        installer(retirer=args.retirer_demarrage, persistant=args.persistant, moteurs_reels=args.moteurs_reels)
         return 0
     env = configuration()
     # SSH depuis le même utilisateur : utiliser la session Wayland locale observée.
@@ -118,7 +121,8 @@ def main(argv=None):
             print('Ce profil ESA est déjà lancé pour cet utilisateur.', file=sys.stderr)
             return 1
         commande = [sys.executable, '-B', str(RACINE / 'prog/rpi/main.py'),
-                    '--integration-sans-moteurs', *(['--persistant'] if args.persistant else []), *suite]
+                    '--integration-moteurs' if args.moteurs_reels else '--integration-sans-moteurs',
+                    *(['--persistant'] if args.persistant else []), *suite]
         if args.session:
             dossier = Path.home() / 'esa-essais'
             dossier.mkdir(exist_ok=True)
