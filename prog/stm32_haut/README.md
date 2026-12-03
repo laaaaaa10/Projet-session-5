@@ -1,6 +1,6 @@
 # STM32 HAUT : notes
 
-Pas encore testé sur la carte : les commandes de parking_high, l'arrêt, et le code de William sur cette carte.
+Pas encore testé sur la carte : les commandes de parking_high, l'arrêt, le CAN (parking_high_can.c) et le code de William sur cette carte.
 
 ## Mots et numéros (les mêmes que l'équipe)
 - Niveau 0 = entrée, niveau 1 = sortie + places 1 à 7, niveau 2 = places 8 à 14.
@@ -14,10 +14,11 @@ ParkingHigh_Init(&hi2c1);                                      // bras, ClickBoa
 CanEsa_Init(&hcan1, false);                                    // code de William (voir plus bas)
 T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
 Noeud_Init(HAL_GetTick());
-// dans while(1) : Noeud_Tache, T07_Tache, CanEsa_Tache, ParkingHigh_Process, puis le test du bouton bleu
+ParkingHighCan_Init();                                         // T08 à T10 par CAN (après Noeud_Init)
+// dans while(1) : Noeud_Tache, T07_Tache, CanEsa_Tache, ParkingHigh_Process, ParkingHighCan_Task, puis le test du bouton bleu
 ```
 - Rien n'est bloquant : `ParkingHigh_Process()` fait avancer le mouvement en cours à chaque tour de boucle. La boucle ne doit jamais attendre (pas de HAL_Delay, pas de while d'attente), sinon les moteurs pas-à-pas font des pas en trop et le heartbeat de William s'arrête.
-- Test sans CAN (main.c, USER CODE 3) : 1er appui sur le bouton bleu B1 = Home + bras déployé à l'entrée ; poser la voiture sur le bras ; 2e appui = `ParkingHigh_Store(5U)`. Pour une récupération : `ParkingHigh_Retrieve(place)` (après un Home). Un appui pendant un mouvement est ignoré.
+- Test sans CAN (main.c, USER CODE 3) : 1er appui sur le bouton bleu B1 = Home + bras déployé à l'entrée ; poser la voiture sur le bras ; 2e appui = `ParkingHigh_Store(6U)` ; 3e appui = `ParkingHigh_Retrieve(3U)`. Mettre la même place dans les deux pour reprendre la voiture déposée. Un appui pendant un mouvement est ignoré. Le bouton marche aussi avec le CAN branché (même règle : une seule commande à la fois).
 
 ## Commandes (parking_high.c) : les mêmes que celles de T11 / T12 par CAN
 Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seule à la fois. `ParkingHigh_Result()` donne RES_ACCEPTEE (en cours), RES_TERMINEE, RES_INTERROMPUE (arrêt) ou RES_DEFAUT. `ParkingHigh_Read()` donne le niveau, la position, l'état du bras (0 inconnu, 1 rétracté, 2 déployé, 3 en mouvement) et « référencé ».
@@ -30,7 +31,7 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 | `ParkingHigh_GoToPosition(p)` | ROTATION DEPLACER (0x110, action 1) | Bras rétracté exigé. Position 0 à 7 en ligne droite, 51 pas par position. |
 | `ParkingHigh_Extend()` / `ParkingHigh_Retract()` | BRAS DEPLOYER / RETRACTER (0x120, actions 1 / 2) | 4500 ms à 80 %. |
 | `ParkingHigh_Stop()` | ARRET (action 0) et arrêts 0x001 à 0x004 | Voir « Arrêt ». |
-| `ParkingHigh_Home()` | (aucune) | Rétracte le bras, position 0, niveau 0 (capteur du bas + 250 demi-pas) ; réarme après un arrêt. |
+| `ParkingHigh_Home()` | RÉARMEMENT 0x050 (si pas référencé) | Rétracte le bras, position 0, niveau 0 (capteur du bas + 250 demi-pas) ; réarme après un arrêt. |
 
 - Codes de refus : 0x01 bras pas rétracté, 0x02 occupé, 0x03 paramètre invalide (comme le simulateur d'Edwin) ; 0x04 pas référencé (Home d'abord), 0x05 plateau perdu (ces deux-là sont à nous : à confirmer avec le protocole v1.6).
 - Hauteurs : la carte sait si la fourche porte une voiture (après soulever = oui, après abaisser = non). C'est ce qui choisit « au-dessus » ou « en dessous » pour `GoToLevel` : rien à changer chez Edwin et Sedrick.
@@ -42,15 +43,32 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 - Ensuite tout est refusé (code 0x04, rien ne bouge) jusqu'à `ParkingHigh_Home()`, qui réarme les moteurs. Aucune reprise automatique. Même chose après un défaut (capteur illisible ou jamais atteint en 120 s).
 - Arrêt pendant une rotation : la position du plateau est perdue (pas de capteur), Home refuse (code 0x05). Remettre le plateau à la main sur la position 0, puis reset.
 
-## Brancher le CAN plus tard (sans toucher au code de William)
-- `Noeud_DefinirObservateur(fonction)` : sa fonction est appelée pour chaque trame reçue.
-- 0x100 / 0x110 / 0x120 [séquence, action, paramètre] : appeler la fonction du tableau ; répondre tout de suite (0x200 / 0x210 / 0x220) « acceptée » (1) ou « refusée » (0) + code ; quand `ParkingHigh_Result()` quitte RES_ACCEPTEE, renvoyer la réponse finale avec la même séquence. Lecture (action 2, ou 3 pour le bras) : `ParkingHigh_Read()`.
-- 0x001 à 0x004 : `ParkingHigh_Stop()`.
+## CAN : T08 / T09 / T10 (parking_high_can.c)
+Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pas. Toutes les trames sont traitées dans la boucle principale, rien n'est bloquant.
+
+| Reçu | Réponse | Ce que fait la carte |
+|---|---|---|
+| 0x100 ÉLÉVATION [seq, action, param] | 0x200 [seq, résultat, niveau, code, référence] (5 octets) | action 1 = `GoToLevel(param)`, 3 = `Lift`, 4 = `Lower`, 2 = lecture, 0 = arrêt |
+| 0x110 ROTATION [seq, action, param] | 0x210 [seq, résultat, position, code] (4 octets) | action 1 = `GoToPosition(param)`, 2 = lecture, 0 = arrêt (param 0xFF) |
+| 0x120 BRAS [seq, action, param] | 0x220 [seq, résultat, bras, code] (4 octets) | action 1 = `Extend`, 2 = `Retract`, 3 = lecture, 0 = arrêt |
+| 0x001 à 0x004 ARRÊT | (aucune) | `ParkingHigh_Stop()` |
+| 0x050 RÉARMEMENT [seq, 1] | 0x051 [seq, 1 accepté / 0 refusé, motif] | pas référencé : `ParkingHigh_Home()` (les moteurs bougent) ; déjà référencé : rien |
+
+- Résultat : 0 refusée (+ code), 1 acceptée, 2 terminée, 3 interrompue, 4 défaut. Une commande de mouvement reçoit tout de suite 1 (ou 0 + code), puis 2, 3 ou 4 avec la même séquence quand elle finit. Codes : 0x01 bras pas rétracté, 0x02 occupé, 0x03 invalide (action, paramètre ou trame trop courte), 0x04 pas référencé, 0x05 plateau perdu.
+- Lecture : répond tout de suite « terminée » avec la valeur actuelle, même pendant un mouvement (bras = 3 en mouvement). Référence (5e octet de 0x200) : 2 = référencé, 0 = pas référencé (au démarrage, après un arrêt ou un défaut). T12 exige 2, T11 exige différent de 0.
+- Arrêt (0x001 à 0x004 ou action 0) : tout s'arrête, la commande en cours reçoit « interrompue », puis tout est refusé (code 0x04) jusqu'au réarmement 0x050. L'action 0 répond « terminée » avec sa propre séquence.
+- Motifs de refus du réarmement (0x051, 3e octet) : 1 trame invalide, 2 heartbeat du RPi absent, 3 mouvement ou arrêt en cours, 4 plateau perdu (arrêté pendant une rotation : remettre le plateau à la main sur la position 0, puis reset). Mêmes octets que la Borne de Sedrick (0x053), motifs propres au HAUT.
+- Avant le réarmement : regarder la fourche. Home rétracte le bras tout de suite : une voiture à moitié soulevée doit être enlevée à la main avant.
+- Perte du RPi (heartbeat 0x040 absent 1,5 s, `Noeud_RpiEnLigne()` de William) : arrêt, puis 0x001 [4, 7, 1] et 0x010 [7, 1, 2, 0] une seule fois, comme la Borne (0x003 / 0x012). Le retour du heartbeat ne réarme pas : il faut 0x050.
+- Boîtes d'émission CAN pleines : les réponses attendent dans une file de 8 et partent dans l'ordre au tour suivant.
+- Rien ne bouge au démarrage : pas référencé tant que 0x050 (avec le RPi en ligne) ou le 1er appui du bouton n'a pas fait Home. Aucun code du RPi n'envoie encore 0x050 : à ajouter chez Edwin / Sedrick (avant T11 / T12), ou faire le 1er appui du bouton.
+- Pas de réponse finale pour le Home du réarmement : lire 0x200 (référence 2 = fini).
+- Essayé sur PC avec les vrais T11 (depot.py) et T12 (retrait.py) contre parking_high.c + parking_high_can.c et le monde simulé : dépôts places 1, 10, 14 et retrait place 10 complets, trames exactes, arrêts, réarmement, perte du RPi, boîtes pleines.
 
 ## Plateau et ascenseur
 - Les valeurs qui changent sont écrites directement dans les appels : vitesses (334 Hz ascenseur avec rampe, 60 Hz plateau constant sans rampe, 80 % bras) dans `run_phase`, pas et durées (400 = 1 tour, 1200 = 3 tours, 2000 = 5 tours, 51 par position, 4500 ms) dans les appels `add_phase` / `plan_above`, timeout des capteurs (120000 ms) dans `run_phase`.
 - Ascenseur en demi-pas, `STEPPER_ANTIHORAIRE` = monte. 3 tours = 1200 demi-pas (moteur 1,8°).
-- Plateau : vitesse constante du début à la fin (`Stepper_MoveConstant`, aucune rampe ni accélération) : le plateau n'a aucun repère, donc aucun risque de sauter des pas dans une accélération. Lent = plus de force. Minimum environ 16 Hz (timer 16 bits à 1 MHz).
+- Plateau : vitesse constante du début à la fin (`Stepper_MoveConstant`, aucune rampe ni accélération) : le plateau n'a aucun repère, donc aucun risque de sauter des pas dans une accélération. Lent = plus de force. Minimum environ 16 Hz (timer 16 bits à 1 MHz).
 - Plateau (le bras tourne avec) : `STEPPER_ANTIHORAIRE` = 0 -> 1 -> 7, `STEPPER_HORAIRE` = retour. Jamais de passage direct 7 <-> 0, jamais un tour complet (fils du bras). Avant la mise sous tension : plateau aligné à la main sur la position 0.
 - Bras = fourche : `DRIVEMOTOR_HORAIRE` = déploie, `DRIVEMOTOR_ANTIHORAIRE` = rétracte, 4500 ms à 80 % (estimé).
 - `Stepper_Rotate` / `Stepper_RotateUntil` / `DriveMotor_Move` (bloquantes) restent dans les pilotes pour tes essais moteur par moteur ; parking_high ne s'en sert plus.
@@ -106,8 +124,8 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 ClickBoard TCA6416A, 3 capteurs inductifs : `INDUCTIVE_PIN_1` à `3` = 7, 6, 5 pour les niveaux 0 (bas) à 2, niveau actif 0 (inductive_sensor.h).
 
 ## Pas encore fait
-- CAN pour T08 / T09 / T10 (protocole v1.6) : voir « Brancher le CAN plus tard ». L'état du heartbeat (occupé, arrêt verrouillé) doit venir de parking_high : demander un crochet à William (noeud.c envoie toujours « prêt »).
+- Heartbeat 0x041 : noeud.c de William envoie toujours « prêt » (1), même en mouvement ou arrêté. T11 / T12 l'acceptent, mais l'état réel (2 occupé, 3 arrêt verrouillé) demande un crochet dans son noeud.c : à lui demander.
 - Hauteur à l'arrivée à un niveau et ordre à l'entrée : à valider avec Edwin et Sedrick (le code suit ta spec).
 - Référence avec les fins de course (ESA-09, TI-02) : pas de capteur de rotation branché.
-- Perte du RPi (ESA-22) : s'arrêter si `Noeud_RpiEnLigne()` passe à false (à décider avec l'équipe).
+- 0x050 envoyé par le RPi avant un dépôt ou un retrait (sinon : bouton bleu pour le premier Home).
 - Tester sur la carte ; mesurer le temps réel du bras ; chronométrer niveau 0 -> 2 (moins de 30 s demandé par T11 / T12).

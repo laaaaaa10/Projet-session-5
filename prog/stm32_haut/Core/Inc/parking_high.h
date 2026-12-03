@@ -19,6 +19,7 @@
 #define PARKING_PLACE_COUNT         ((PARKING_LEVEL_COUNT - 1U) * PARKING_PLACES_PER_LEVEL)
 
 /* Résultat de la dernière commande (DB1 des réponses CAN de l'équipe) */
+#define RES_REFUSEE                 0U      /* réponse CAN seulement */
 #define RES_ACCEPTEE                1U      /* en cours */
 #define RES_TERMINEE                2U
 #define RES_INTERROMPUE             3U      /* ParkingHigh_Stop */
