@@ -65,13 +65,16 @@ class _Commande:
 class GestionRetrait:
     def __init__(self, can, stationnement, facturation, *, demande, securite,
                  journal, table_ir, ordre_sortie, horloge=time.monotonic,
-                 delai_mouvement=30., delai_ir=5., delai_surveillance=1.5, delai_lecture_ir=1.):
+                 delai_mouvement=30., delai_ir=5., delai_surveillance=1.5, delai_lecture_ir=1.,
+                 sortie_operateur=False):
         # Pas de table physique ni de trajet par défaut : le banc les déclare.
         if (set(table_ir) != set(range(1, 15)) or set(table_ir.values()) != set(range(14))
                 or any(type(x) is not int for x in (*table_ir, *table_ir.values()))):
             raise ValueError("Table explicite place 1..14 -> indice IR 0..13 requise")
         if ordre_sortie not in ("rotation_elevation", "elevation_rotation"):
             raise ValueError("Ordre de transport vers la sortie à fournir")
+        if type(sortie_operateur) is not bool:
+            raise TypeError("sortie_operateur doit être un booléen")
         for valeur in (delai_mouvement, delai_ir, delai_surveillance):
             if type(valeur) not in (int, float) or not math.isfinite(valeur) or valeur <= 0:
                 raise ValueError("Délais positifs requis")
@@ -82,6 +85,7 @@ class GestionRetrait:
         self.table_ir, self.ordre_sortie = dict(table_ir), ordre_sortie
         self._place_par_ir = {i: p for p, i in table_ir.items()}
         self.delai_mouvement, self.delai_ir = delai_mouvement, delai_ir
+        self.sortie_operateur = sortie_operateur
         self.delai_surveillance = delai_surveillance
         self.lecture_ir = LectureIR(can, horloge, delai=delai_lecture_ir)
         self._verrou_reception = RLock()
@@ -405,8 +409,11 @@ class GestionRetrait:
             if c.marque == 'place':
                 self.etape = EtapeRetrait.ATTENTE_PLACE
                 self._limite_place = recu_a + self.delai_ir
-            elif c.marque == 'sortie':
+            elif c.marque == 'sortie' and not self.sortie_operateur:
                 self._limite_sortie = recu_a + self.delai_ir
+            # Adaptation et intégration : Sedrick Noiseux. Une confirmation
+            # humaine peut attendre le retour réel (> 30 s). Aucun délai IR
+            # ne la remplace ; mouvements, place et surveillance restent bornés.
             self._enregistrer()
         else:
             self._defaut("Résultat moteur invalide")

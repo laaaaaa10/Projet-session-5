@@ -98,6 +98,7 @@ class RetraitPeripheriques(RetraitBancMQTT):
         if signature != self._dernier:
             self._dernier = signature
             self.noter('ETAT', phase=None if vue is None else vue.phase,
+                       message=None if vue is None else vue.message,
                        montant=None if vue is None else vue.montant_centimes,
                        service=self.etat_service(), mqtt=self.supervision.transport.etat[0],
                        clotures=self.clotures())

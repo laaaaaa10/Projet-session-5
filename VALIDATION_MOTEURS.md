@@ -3,7 +3,41 @@
 Adaptation et intégration : Sedrick Noiseux.
 Base : version sans moteurs `9ecd76b` réunie avec le firmware CAN de Javier `dce7fdf`.
 
-## Résultat
+## Correctif du délai de sortie opérateur
+
+**193 tests et 10 sous-tests réussis**, aucun test ignoré, sur les fichiers concernés
+par ce correctif. Les fichiers Qt ont chacun été lancés dans leur propre processus.
+Ce contrôle ciblé ne constitue pas une nouvelle exécution des 691 tests initiaux.
+
+| Commande pytest (préfixe `prog/tests/`) | Résultat |
+| --- | --- |
+| `test_t12_retrait.py` | 57 tests |
+| `test_resolution_sortie_operateur.py test_t04_facturation.py test_t12_raccordement.py test_t12_lecture_ir.py` | 96 tests, 6 sous-tests |
+| `test_moteurs_reels.py test_installation_borne.py test_t12_lancement_pi.py` | 21 tests, 4 sous-tests |
+| `test_borne_persistante.py` | 17 tests |
+| `test_borne_moteurs.py` | 2 tests |
+
+Régressions vérifiées : retour de 43 s puis attente de 180 s avant confirmation,
+absence de clôture sans présence puis départ, absence de nouveau mouvement pendant
+l'attente. Le délai moteur, les heartbeats et la confirmation IR de place restent
+obligatoires. Le profil avec IR de sortie conserve son délai existant.
+
+Le panneau reste visible après un refus ou une confirmation, avec sa consigne dans
+l'écran 1024 × 600. Le vrai écran Qt et un broker MQTT local ont parcouru dépôt,
+redémarrage, paiement et retrait avec le double firmware explicite.
+
+L'outil de résolution utilise les vrais T02/T04 et des fichiers temporaires :
+diagnostic sans écriture, refus si borne ouverte ou preuves insuffisantes, sauvegarde,
+clôture unique, fichiers comptes/opérations/service inchangés, reprise explicite après
+coupure entre T04 et T12, et annulation des écritures T12 si une écriture échoue.
+Il ne réarme aucun moteur et ne produit aucun événement IR.
+
+**Sur la maquette** : Sedrick a confirmé le dépôt à la place 5 et la restitution
+physique à la sortie. Le billet 457234 est resté en défaut après expiration de la
+confirmation opérateur. Le retrait complet après correction reste à valider ;
+l'outil de résolution n'a pas été exécuté sur les données réelles du Pi ici.
+
+## Validation initiale de la version moteurs `1617d97`
 
 **691 tests et 178 sous-tests réussis**, fichiers exécutés dans des processus Python
 séparés. Les essais avec broker sont activés (`ESA_TEST_BROKER=1`) : aucun test ignoré.
@@ -62,10 +96,11 @@ Si nécessaire, définir `ESA_TEST_MOSQUITTO` avec le chemin de l'exécutable du
 Cette variable concerne uniquement les essais, pas la configuration MQTT du Pi.
 Les journaux de cette validation accompagnent l'archive de livraison.
 
-## Validation matérielle restante
+## Validation matérielle restante après correctif
 
-Les mesures d'élévation et essais périphériques transmis par Sedrick sont les
-preuves matérielles disponibles. Le cycle intégré avec rotation, prise et
-restitution reste à faire sur la maquette. Les tests ci-dessus ne valident ni
-l'alignement réel, ni la tenue mécanique, ni les positions estimées du bras.
+Les mesures d'élévation, les essais périphériques, le dépôt intégré réussi et la
+restitution physique rapportés par Sedrick constituent les observations disponibles.
+Le retour et la clôture du retrait avec le nouveau profil restent à vérifier.
+Les tests logiciels ne valident ni l'alignement réel, ni la tenue mécanique,
+ni les positions estimées du bras.
 Voir [le guide et ses sources](VERSION_MOTEURS.md).

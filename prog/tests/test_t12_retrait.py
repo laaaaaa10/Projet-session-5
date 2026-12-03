@@ -15,7 +15,7 @@ from exemples.service_retrait_simule import ServiceRetraitSimule
 from modules.arbitrage_mecanique import ArbitreMecanique
 from modules.demande_retrait import GestionDemandeRetrait, EtapeDemandeRetrait as D
 from modules.depot import EtapeDepot
-from modules.retrait import GestionRetrait, EtapeRetrait as E
+from modules.retrait import GestionRetrait, creer_gestion_retrait, EtapeRetrait as E
 from modules.service_t13 import GestionServiceT13
 from modules.stationnement import EtatPlace, Presence
 from commun.t13.protocole import nouvelle_commande
@@ -467,6 +467,75 @@ class TestsRetrait(Banc):
         etape = b.t12.db.execute('SELECT etape FROM retraits WHERE id=?', ('retrait-1',)).fetchone()[0]
         self.assertEqual(etape, E.TERMINE.value)
         self.assertEqual(b.demande.etape, D.CLOTURE)
+
+
+class TestsSortieOperateur(Banc):
+    """Régression du retrait réel : le retour dépasse l'ancien délai de 30 s."""
+    def setUp(self):
+        super().setUp()
+        b = self.b
+        b.t12.fermer()
+        b.t12 = creer_gestion_retrait(b.can, b.modele, b.t04, demande=b.demande,
+            securite=b.securite, journal=self.racine / 'mecanique.sqlite3',
+            table_ir=TABLE_IR_SIMULEE, ordre_sortie='elevation_rotation',
+            horloge=b.horloge, delai_mouvement=90, delai_ir=30, sortie_operateur=True)
+        b.t12.autoriser_nouvelles(True)
+        b.can.ir_sortie_actif = False
+        b.can.surveillance()
+        b.can.synchroniser_ir()
+        b.tour(0)
+
+    def retour_vertical(self):
+        self.demarrer()
+        self.b.jusqu_a(E.RETOUR)
+        self.assertEqual(self.b.can.attentes[0][0], 0x100)
+        self.b.can.accepter()
+        self.b.tour()
+
+    def test_retour_43_secondes_puis_confirmation_tardive_sans_rejeu(self):
+        b = self.b
+        self.retour_vertical()
+        b.tour(43)
+        self.assertEqual(b.t12.etape, E.RETOUR)
+        self.assertFalse(b.t12.arrivee_sortie)
+        b.can.terminer()
+        b.tour()
+        self.assertEqual(b.t12.etape, E.ATTENTE_SORTIE)
+        avant = list(b.can.envoyees)
+        b.tour(180)
+        self.assertEqual(b.t12.etape, E.ATTENTE_SORTIE)
+        b.can.ir_sortie(False)  # « retirée » sans arrivée n'est pas une preuve
+        b.tour()
+        self.assertEqual(b.t04.nombre_clotures, 0)
+        b.can.ir_sortie(True)
+        b.tour()
+        self.assertEqual(b.t12.etape, E.ATTENTE_MANUEL)
+        b.can.ir_sortie(False)
+        b.tour()
+        self.assertEqual(b.t12.etape, E.TERMINE)
+        self.assertEqual(b.t04.nombre_clotures, 1)
+        self.assertEqual(b.can.envoyees, avant)
+        self.assertEqual(b.comptes.consulter_compte(CARTE).solde_centimes, 800)
+
+    def test_delai_moteur_reste_actif(self):
+        self.retour_vertical()
+        self.b.tour(90)
+        self.verifier_defaut()
+        self.assertIn('Fin de mouvement', self.b.t12.derniere_erreur)
+
+    def test_perte_heartbeat_en_attente_operateur_arrete(self):
+        self.demarrer()
+        self.b.jusqu_a(E.ATTENTE_SORTIE)
+        self.b.tour(1.6, surveillance=False)
+        self.verifier_defaut()
+
+    def test_confirmation_place_reste_requise(self):
+        self.b.can.ir_place_actif = False
+        self.demarrer()
+        self.b.jusqu_a(E.ATTENTE_PLACE)
+        self.b.tour(30.1)
+        self.verifier_defaut()
+        self.assertIn('Absence IR de la place', self.b.t12.derniere_erreur)
 
 
 class TestsArbitrage(Banc):

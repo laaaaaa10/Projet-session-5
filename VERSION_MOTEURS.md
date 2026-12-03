@@ -88,10 +88,13 @@ Seule la rampe utilise les confirmations opérateur demandées pour ces essais.
 2. T12 prend la voiture, vérifie que le capteur de place est libre, revient au niveau 1,
    tourne vers 0, restitue la voiture, rétracte le bras et redescend au niveau 0.
 3. Dès que la voiture est réellement arrivée à la sortie, choisir **Voiture arrivée en sortie**.
+   Cette confirmation peut aussi attendre la fin du retour : elle n'expire plus après 30 secondes.
 4. Après la fin du retour mécanique, retirer la voiture et choisir **Voiture retirée**.
    La clôture et la libération logique de la place se font alors une seule fois.
 
-Le panneau opérateur reste dans la fenêtre principale. Le bouton rouge **ARRÊT**
+Le panneau opérateur reste visible après les confirmations de sortie et affiche les
+refus éventuels, le motif mécanique du blocage et la prochaine action attendue.
+Choisir **Retour à la borne** pour le refermer. Le bouton rouge **ARRÊT**
 reste accessible sans ouvrir ce panneau ; il demande l'arrêt CAN, puis verrouille le service.
 
 ## Délais et blocages
@@ -102,7 +105,9 @@ reste accessible sans ouvrir ce panneau ; il demande l'arrêt CAN, puis verrouil
 | Fin de chaque mouvement | 90 s ; maximum observé à ce jour : 42,55 s |
 | Référencement complet | 180 s ; accords `051` / `053` exigés dans la première seconde |
 | Entrée et dépôt complets | 600 s ; délais individuels conservés |
-| Confirmation IR place / arrivée en sortie | 30 s après l'étape correspondante |
+| Confirmation IR de la place | 30 s après l'étape correspondante |
+| Arrivée en sortie, profil opérateur | Attente de confirmation explicite, sans échéance humaine ; aucun nouveau mouvement après le retour |
+| Arrivée en sortie, autres profils avec IR | Délai IR conservé |
 | Heartbeats STM32 Haut / Bas / Borne | Compteurs progressifs, absence ≥ 1,5 s : arrêt verrouillé |
 | Lectures périodiques moteurs | Un axe toutes les 200 ms ; données périmées après 1,5 s |
 | Heartbeat Pi | Toutes les 500 ms depuis la boucle GUI, tant que le travailleur progresse |
@@ -115,6 +120,8 @@ Un retour de communication ne réarme pas la mécanique. Un ACK répété ne pro
 Une opération interrompue, un paiement incertain ou un journal incomplet reste bloqué
 après redémarrage. **Réinitialiser ne rejoue ni paiement ni déplacement**, et ne résout
 pas une transaction interrompue. Ne pas effacer les bases pour contourner ce blocage.
+Le cas particulier de l'ancien délai de sortie opérateur est traité, application
+fermée et voiture retirée, par l'outil décrit dans [CORRECTIF_RETRAIT_OPERATEUR.md](CORRECTIF_RETRAIT_OPERATEUR.md).
 Quand le budget restant ne permet plus une opération complète, les nouvelles admissions
 sont bloquées avant paiement. Fermer la borne puis la relancer avec un nouveau référencement ;
 aucun bouclage automatique du compteur mécanique.
@@ -128,8 +135,13 @@ aucun bouclage automatique du compteur mécanique.
   absence de mouvement au démarrage, ACK/fin/refus, pertes de surveillance, mise à jour du lanceur.
 - **Déjà observé sur votre matériel avant cette intégration** : élévation 0→1, 1→2 et 2→0
   avec arrêt aux niveaux prévus ; périphériques, capteurs des places, barrière et impression.
-- **À valider sur la maquette** : cycle complet avec moteurs depuis cette application,
-  alignement en rotation, prise/restitution avec le bras, et délais réels de ces mouvements.
+- **Observé avec l'application moteurs initiale** : dépôt à la place 5 réussi ;
+  retrait avec voiture déposée à la sortie, puis blocage logiciel. Le journal du billet
+  457234 confirme « Présence IR de sortie non confirmée » : le délai de 30 s de l'app
+  visait une confirmation opérateur. La clôture de ce retrait n'a pas réussi.
+- **À valider sur la maquette après correctif** : retour mécanique complet, confirmations
+  opérateur et clôture unique du retrait. Les tests logiciels ne valident pas l'alignement
+  physique, la tenue de la prise ou la position réelle du bras.
 
 Les positions du bras sont **estimées par durée**, et la rotation par **comptage de pas**
 après alignement manuel. Les réponses CAN ne constituent pas une mesure physique absolue.

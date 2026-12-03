@@ -93,7 +93,7 @@ class BorneMoteurs(BancPeripheriques):
         gestion = creer_gestion_retrait(can, stationnement, t04, demande=demande,
             securite=self.securite_moteurs, journal=Path(dossier) / 'mecanique.sqlite3',
             table_ir=TABLE_IR_VALIDEE, ordre_sortie='elevation_rotation',
-            delai_mouvement=DELAI_MOUVEMENT, delai_ir=30)
+            delai_mouvement=DELAI_MOUVEMENT, delai_ir=30, sortie_operateur=True)
         self.retrait = RetraitMoteurs(gestion, t04=t04, dossier=dossier,
             securite=self.securite_moteurs, supervision=t13, commandes=self.commandes,
             entree=self.services.entree, rampe_reelle=False, publier=self.file.put,
@@ -156,7 +156,17 @@ class BorneMoteurs(BancPeripheriques):
             s = self.securite_moteurs
             phase = self.retrait.gestion.etape.value if self.retrait is not None else 'Initialisation'
             message = self.retrait.message_operateur if self.retrait is not None else ''
-            self.statut_moteurs.setText(f"{s.incident or 'Références CAN confirmées'}\nDépôt : {self.services.depot.obtenir_etat()} — Retrait : {phase}\n{message}")
+            erreur = self.retrait.gestion.derniere_erreur if self.retrait is not None else ''
+            consigne = {
+                'ATTENTE_PRESENCE_SORTIE': 'Retour terminé. Confirmer « Voiture arrivée en sortie » lorsque la voiture est présente.',
+                'ATTENTE_RETRAIT_MANUEL': 'Retour terminé. Retirer la voiture, puis confirmer « Voiture retirée ».',
+                'RETOUR_NIVEAU_0': 'Retour mécanique en cours. Attendre sa fin avant de retirer la voiture.',
+            }.get(phase, '')
+            texte = (f"{erreur or s.incident or 'Références CAN confirmées'}\n"
+                f"Dépôt : {self.services.depot.obtenir_etat()} — Retrait : {phase}\n{consigne}\n{message}")
+            if texte != self.statut_moteurs.text():
+                self.statut_moteurs.setText(texte)
+                self._positionner_operateur()
 
     def panneau_operateur(self):
         if self.operateur is None:
@@ -196,9 +206,9 @@ class BorneMoteurs(BancPeripheriques):
             if choix != QMessageBox.StandardButton.Yes:
                 return
         self.injecter(action)
-        # Conserver le statut visible pendant l'initialisation ; les actions du
-        # parcours rendent ensuite l'écran principal au client.
-        if action in ('entree', 'avance', 'arrivee-sortie', 'sortie', 'fin'):
+        # Conserver les confirmations de sortie et leurs éventuels refus visibles
+        # jusqu'au choix explicite « Retour à la borne ».
+        if action in ('entree', 'avance', 'fin'):
             self.operateur.hide()
 
     def _positionner_operateur(self):
