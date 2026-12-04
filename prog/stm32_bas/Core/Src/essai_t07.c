@@ -17,6 +17,8 @@
 #include "disco.h"
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
 #include "essai_t06.h"
+#elif (ESA_NOEUD == ESA_NOEUD_HAUT)
+#include "essai_rampe.h"
 #endif
 #include <stdbool.h>
 #include <stdio.h>
@@ -134,7 +136,8 @@ static void observer_trame(const TrameCan *t)
         return;
     }
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
-    if ((t->id == CAN_ID_IR_BAS_CHANGEMENT) || (t->id == CAN_ID_IR_BAS_COMPLET))
+    if ((t->id == CAN_ID_IR_BAS_CHANGEMENT) || (t->id == CAN_ID_IR_BAS_COMPLET) ||
+        (t->id == CAN_ID_IR_ENTREE_CHANGEMENT) || (t->id == CAN_ID_IR_ENTREE_COMPLET))   /* rampe : du HAUT */
     {
         EssaiT06_ObserverTrame(t);
         return;
@@ -212,6 +215,8 @@ static void cmd_aide(void)
     EssaiT06_Aide();
     Console_Ecrire("  banc bas | banc milieu            banc : les DEL montrent les places 1-7 (niv. 0)\r\n"
                    "                                   ou 8-14 (niv. 1)\r\n");
+#elif (ESA_NOEUD == ESA_NOEUD_HAUT)
+    EssaiRampe_Aide();
 #endif
 }
 
@@ -533,6 +538,8 @@ static void executer(char *ligne)
     }
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
     else if (EssaiT06_Executer(jetons, n)) { /* commande T06 */ }
+#elif (ESA_NOEUD == ESA_NOEUD_HAUT)
+    else if (EssaiRampe_Executer(jetons, n)) { /* commande T06 rampe */ }
 #endif
     else
     {
@@ -548,7 +555,7 @@ void EssaiT07_Init(void)
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
     Console_Ecrire("\r\n=== Essai T06 / T07 (STM32 BAS) ===\r\n");
 #elif (ESA_NOEUD == ESA_NOEUD_HAUT)
-    Console_Ecrire("\r\n=== Essai T07 (STM32 HAUT) ===\r\n");
+    Console_Ecrire("\r\n=== Essai T06 rampe / T07 (STM32 HAUT) ===\r\n");
 #else
     Console_Ecrire("\r\n=== Essai T07 (STM32 BORNE) ===\r\n");
 #endif

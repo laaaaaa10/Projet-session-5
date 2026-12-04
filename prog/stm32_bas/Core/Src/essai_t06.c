@@ -54,6 +54,8 @@ const char *EssaiT06_NomTrame(uint16_t id)
         case CAN_ID_IR_BAS_CHANGEMENT: return "IR_BAS_CHANGEMENT";
         case CAN_ID_IR_BAS_COMPLET:    return "IR_BAS_COMPLET";
         case CAN_ID_IR_LECTURE_CMD:    return "IR_LECTURE_CMD";
+        case CAN_ID_IR_ENTREE_CHANGEMENT: return "IR_ENTREE_CHANGEMENT";
+        case CAN_ID_IR_ENTREE_COMPLET:    return "IR_ENTREE_COMPLET";
         case CAN_ID_SYNCHRO_CMD:       return "SYNCHRO_CMD";
         default:                       return "";
     }
@@ -63,7 +65,7 @@ void EssaiT06_Aide(void)
 {
     Console_Ecrire("  ir                               T06 : etat des 16 circuits\r\n"
                    "  ir brut                          T06 : lectures brutes (# = porteuse recue)\r\n"
-                   "  ir lire                          T06 : demande 0x302, reponse 0x301\r\n"
+                   "  ir lire [bas|haut|tous]          T06 : demande 0x302 [1|2|FF], reponse 0x301 / 0x311\r\n"
                    "  demo on | demo off               faux RPi : libre vert, occupee rouge\r\n"
                    "                                   (on : etat initial comme apres RESET ; off : tout eteint)\r\n"
                    "  demo reserve <place>             place reservee : bleu (rouge si occupee)\r\n"
@@ -164,13 +166,17 @@ static void cmd_ir_brut(void)
     }
 }
 
-static void envoyer_lecture(void)
+static void envoyer_lecture_cible(uint8_t cible)
 {
-    uint8_t cible = 1u;
     if (!CanEsa_Envoyer(CAN_ID_IR_LECTURE_CMD, &cible, 1u))
     {
         Console_Ecrire("   ERREUR : aucune boite d'emission CAN libre\r\n");
     }
+}
+
+static void envoyer_lecture(void)
+{
+    envoyer_lecture_cible(1u);
 }
 
 bool EssaiT06_Executer(char **j, uint8_t n)
@@ -184,7 +190,14 @@ bool EssaiT06_Executer(char **j, uint8_t n)
             Console_Ecrire("-> 0x302 IR_LECTURE_CMD [1]\r\n");
             envoyer_lecture();
         }
-        else { Console_Ecrire("Usage : ir | ir brut | ir lire\r\n"); }
+        else if ((n == 3u) && (strcmp(j[1], "lire") == 0) &&
+                 ((strcmp(j[2], "bas") == 0) || (strcmp(j[2], "haut") == 0) || (strcmp(j[2], "tous") == 0)))
+        {
+            uint8_t cible = (strcmp(j[2], "bas") == 0) ? 1u : ((strcmp(j[2], "haut") == 0) ? 2u : 0xFFu);
+            Console_Printf("-> 0x302 IR_LECTURE_CMD [%X]\r\n", cible);
+            envoyer_lecture_cible(cible);
+        }
+        else { Console_Ecrire("Usage : ir | ir brut | ir lire [bas|haut|tous]\r\n"); }
         return true;
     }
     if ((strcmp(j[0], "demo") == 0) && (n >= 2u) && (strcmp(j[1], "intensite") == 0))
@@ -292,6 +305,17 @@ void EssaiT06_ObserverTrame(const TrameCan *t)
             else                  { s_demo_presence &= (uint16_t)~(1u << indice); }
             s_demo_a_envoyer |= (uint16_t)(1u << indice);
         }
+    }
+    else if ((t->id == CAN_ID_IR_ENTREE_CHANGEMENT) && (t->dlc == 3u))
+    {
+        Console_Printf("<- 0x310 IR_ENTREE_CHANGEMENT : rampe -> %s (evenement %u)\r\n",
+                       (t->data[1] == 1u) ? "PRESENCE" : "absence", t->data[2]);
+    }
+    else if ((t->id == CAN_ID_IR_ENTREE_COMPLET) && (t->dlc == 3u))
+    {
+        Console_Printf("<- 0x311 IR_ENTREE_COMPLET : rampe %s, evenements %u, %s\r\n",
+                       (t->data[0] == 1u) ? "PRESENCE" : "absence", t->data[1],
+                       (t->data[2] == 1u) ? "VALIDE" : "NON FIABLE");
     }
     else if ((t->id == CAN_ID_IR_BAS_COMPLET) && (t->dlc == 4u))
     {

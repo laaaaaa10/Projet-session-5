@@ -10,6 +10,7 @@
  *   ir brut        dernières lectures brutes : quels récepteurs voient la porteuse
  *                  pour chaque émetteur (sert à relever le câblage et le sens)
  *   ir lire        envoie IR_LECTURE_CMD 0x302 [1] ; la réponse 0x301 s'affiche
+ *   ir lire haut | tous   0x302 [2] ou [FF] : le HAUT répond 0x311 (rampe), affichée
  *   demo on | off  faux RPi (CAN en loopback) : chaque 0x300 / 0x301 reçu déclenche
  *                  des 0x340 : place libre en vert, occupée en rouge ; demo off éteint
  *                  les témoins et l'éclairage (sinon T07 garde la dernière consigne)
@@ -19,7 +20,8 @@
  *   demo etat      état logique et occupation des 14 places
  * L'éclairage se commande avec ecl (essai_t07), même pendant la démo.
  *
- * Les trames 0x300 et 0x301 reçues sont décodées et affichées.
+ * Les trames 0x300 et 0x301 reçues sont décodées et affichées, ainsi que 0x310 et
+ * 0x311 (détecteur IR de la rampe, envoyées par le HAUT).
  */
 
 #ifndef INC_ESSAI_T06_H_

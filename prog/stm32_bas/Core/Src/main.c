@@ -38,6 +38,8 @@
 #include "t06_ir.h"      /* T06 : detection IR des places */
 #include "t06_pcb04.h"   /* T06 : ClickBoard PCB-04 (pilote de l'enseignant) */
 #include "essai_t06.h"   /* essai de T06 par la console */
+#include "t06_rampe.h"   /* T06 : detecteur IR de la rampe (HAUT, PCB-09) */
+#include "essai_rampe.h" /* essai de la rampe par la console (HAUT) */
 #include "esa_noeud.h"   /* ESA_NOEUD : BAS, HAUT ou BORNE (esa_noeud.h) */
 /* USER CODE END Includes */
 
@@ -61,6 +63,9 @@
 #define ESSAI_ECLAIRAGE_BANC 1
 /* Cartes PCB-04 branchees pour T06 : 1 = MikroBus 1 seulement, 2 = MikroBus 1 et 2 */
 #define ESSAI_NB_CARTES_IR   2
+/* HAUT : 1 = detecteur IR de la rampe (PCB-09 sur la PCB-04 du MikroBus 2 : I2C1, PWM TIM2 CH2 / PA1).
+ * Mettre 0 si aucune PCB-04 n'est branchee sur le MikroBus 2 de cette carte. */
+#define ESSAI_RAMPE          1
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -74,6 +79,10 @@
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
 static T06_Pcb04 s_ir_pcb04[T06_NB_CARTES_MAX];   /* ClickBoard PCB-04 de T06 */
 static T06_Carte s_ir_cartes[T06_NB_CARTES_MAX];
+#endif
+#if (ESA_NOEUD == ESA_NOEUD_HAUT) && ESSAI_RAMPE
+static T06_Pcb04 s_rampe_pcb04;                    /* ClickBoard du MikroBus 2 (rampe) */
+static T06_Carte s_rampe_carte;
 #endif
 
 /* USER CODE END PV */
@@ -164,6 +173,18 @@ int main(void)
     Console_Ecrire("ERREUR : T06_Init\r\n");
   }
 #endif
+#if (ESA_NOEUD == ESA_NOEUD_HAUT) && ESSAI_RAMPE
+  /* T06 rampe : PCB-09 sur la PCB-04 du MikroBus 2 (I2C1, PWM TIM2 CH2 / PA1) */
+  if (!T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2))
+  {
+    Console_Ecrire("ERREUR : PCB-04 du MikroBus 2 (I2C1, adresse 0x20) : rampe non fiable\r\n");
+  }
+  s_rampe_carte = T06_Pcb04_Interface(&s_rampe_pcb04);
+  if (!T06R_Init(&s_rampe_carte, EssaiRampe_Envoyer, HAL_GetTick()))
+  {
+    Console_Ecrire("ERREUR : T06R_Init\r\n");
+  }
+#endif
   Noeud_Init(HAL_GetTick());
   EssaiT07_Init();
 #endif
@@ -183,6 +204,9 @@ int main(void)
     Noeud_Tache(maintenant);      /* lit le CAN : heartbeat du RPi, commandes T06 et T07 */
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
     T06_Tache(maintenant);        /* balayage IR, 0x300 / 0x301 */
+#endif
+#if (ESA_NOEUD == ESA_NOEUD_HAUT) && ESSAI_RAMPE
+    T06R_Tache(maintenant);       /* detecteur IR de la rampe, 0x310 / 0x311 */
 #endif
     T07_Tache(maintenant);        /* clignotement et mise a jour des DEL */
     CanEsa_Tache(maintenant);     /* annule les envois CAN bloques */
