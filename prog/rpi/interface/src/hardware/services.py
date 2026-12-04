@@ -5,6 +5,7 @@ T01 - Objets partagés de la borne, créés une seule fois pour tout le Pi :
 
   can          ServiceCAN unique (can0, ou bus virtuel avec simulation=True)
   modele       ModeleStationnement des 14 places
+  ir           EtatsIR (T06) : présences physiques des 14 places et de la rampe (CAN 0x300-0x311)
   pont_t02     PontT02Qt : lecteur RFID et comptes (T02) ; T13 (MQTT) y est
                branché par application/integration_t13.py (ESA_T13_ACTIVER=1)
   reservation  GestionReservation (T03)
@@ -33,6 +34,7 @@ from modules.depot import creer_gestion_depot
 from modules.eclairage import GestionEclairage
 from modules.heartbeat import EmetteurHeartbeat
 from modules.entree import creer_sequence_entree, demander_etat_ir_entree
+from modules.etats_ir import creer_etats_ir
 from modules.luminosite import RetroEclairage, creer_gestion_luminosite, demander_synchro
 from modules.radar_presence import RadarPresence
 from modules.reservation import GestionReservation
@@ -71,6 +73,8 @@ class Services:
         if simulation:                   # T06 simulé : aucune voiture dans les places
             for numero in range(1, NB_PLACES + 1):
                 self.modele.changer_presence(numero, Presence.ABSENT)
+        # T06 (William) : présences physiques depuis le CAN ; en simulation, pas de heartbeat surveillé
+        self.ir = creer_etats_ir(self.can, self.modele, simulation=simulation)
 
         self.reservation = GestionReservation(self.modele, self._creer_transaction,
                                               self._conditions_confirmation)
@@ -106,6 +110,7 @@ class Services:
             self.heartbeat.mettre_a_jour()
             demander_synchro(self.can)       # T01 : le STM32 Borne renvoie sa luminosité
             demander_etat_ir_entree(self.can)  # T03 : le STM32 Haut renvoie l'IR d'entrée
+            self.ir.demander_lecture()       # T06 : états complets du BAS (0x301) et du HAUT (0x311)
         self.radar.demarrer()                # radar absent : signalé, la borne reste utilisable
         self.pont_t02.demarrer()
 
@@ -117,6 +122,7 @@ class Services:
     def mettre_a_jour(self):
         """Entrée (T03), délais de T11 et fondu de luminosité (T01) : à appeler périodiquement."""
         self.heartbeat.mettre_a_jour()
+        self.ir.mettre_a_jour()              # T06 : heartbeats des STM32 et resynchronisations
         self.entree.mettre_a_jour()          # peut démarrer T11 : avant self.depot
         self.depot.mettre_a_jour()
         self.luminosite.mettre_a_jour()
@@ -135,6 +141,7 @@ class Services:
         self.radar.arreter()
         self.entree.arreter()
         self.depot.arreter()
+        self.ir.arreter()
         self.can.arreter()
         for simulateur in self._simulateurs:
             simulateur.arreter()
