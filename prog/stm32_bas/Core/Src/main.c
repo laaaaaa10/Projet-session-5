@@ -39,6 +39,7 @@
 #include "t06_pcb04.h"   /* T06 : ClickBoard PCB-04 (pilote de l'enseignant) */
 #include "essai_t06.h"   /* essai de T06 par la console */
 #include "t06_rampe.h"   /* T06 : detecteur IR de la rampe (HAUT, PCB-09) */
+#include "t06_feu.h"     /* T06 : feu vert / rouge de la rampe (HAUT, PCB-09) */
 #include "essai_rampe.h" /* essai de la rampe par la console (HAUT) */
 #include "esa_noeud.h"   /* ESA_NOEUD : BAS, HAUT ou BORNE (esa_noeud.h) */
 /* USER CODE END Includes */
@@ -52,7 +53,7 @@
 /* USER CODE BEGIN PD */
 /* 1 = CAN en boucle interne : Discovery seule, sans transceiver ni autre noeud
  * 0 = vrai bus CAN (plusieurs STM32 relies par le bornier CAN du PCB-12) */
-#define ESSAI_CAN_LOOPBACK   0
+#define ESSAI_CAN_LOOPBACK   1
 /* 1 = sur le vrai bus, ce STM32 joue aussi le faux RPi (demo, hb, ecl...) : il traite
  *     ses propres trames (echo local). Un seul noeud du bus le fait : le BAS. */
 #define ESSAI_FAUX_RPI       (ESA_NOEUD == ESA_NOEUD_BAS)
@@ -63,8 +64,9 @@
 #define ESSAI_ECLAIRAGE_BANC 1
 /* Cartes PCB-04 branchees pour T06 : 1 = MikroBus 1 seulement, 2 = MikroBus 1 et 2 */
 #define ESSAI_NB_CARTES_IR   2
-/* HAUT : 1 = detecteur IR de la rampe (PCB-09 sur la PCB-04 du MikroBus 2 : I2C1, PWM TIM2 CH2 / PA1).
- * Mettre 0 si aucune PCB-04 n'est branchee sur le MikroBus 2 de cette carte. */
+/* HAUT : 1 = detecteur IR et feu de la rampe (PCB-09 sur une PCB-04). Maquette : MikroBus 2
+ * (I2C1, PWM TIM2 CH2 / PA1). Essai : si rien sur le MikroBus 2, le MikroBus 1 est essaye
+ * (I2C3, PWM TIM3 CH4 / PB1) ; la commande « rampe » dit lequel est utilise. */
 #define ESSAI_RAMPE          1
 /* USER CODE END PD */
 
@@ -174,15 +176,30 @@ int main(void)
   }
 #endif
 #if (ESA_NOEUD == ESA_NOEUD_HAUT) && ESSAI_RAMPE
-  /* T06 rampe : PCB-09 sur la PCB-04 du MikroBus 2 (I2C1, PWM TIM2 CH2 / PA1) */
-  if (!T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2))
+  /* T06 rampe : PCB-09 sur une PCB-04 ; MikroBus 2 d'abord (maquette), sinon MikroBus 1 (banc) */
+  if (T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2))
   {
-    Console_Ecrire("ERREUR : PCB-04 du MikroBus 2 (I2C1, adresse 0x20) : rampe non fiable\r\n");
+    EssaiRampe_DefinirMikroBus(2u);
+  }
+  else if (T06_Pcb04_Init(&s_rampe_pcb04, &hi2c3, &htim3, TIM_CHANNEL_4))
+  {
+    EssaiRampe_DefinirMikroBus(1u);
+  }
+  else
+  {
+    (void)T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2);   /* reprises sur le MikroBus 2 */
+    EssaiRampe_DefinirMikroBus(0u);
+    Console_Ecrire("ERREUR : aucune PCB-04 (adresse 0x20) sur le MikroBus 2 ni 1 : rampe non fiable\r\n");
   }
   s_rampe_carte = T06_Pcb04_Interface(&s_rampe_pcb04);
+  (void)T06_Pcb04_DefinirSorties(&s_rampe_pcb04, T06F_MASQUE_SORTIES, T06F_NIVEAUX_ETEINTS); /* feu : P0.1 vert, P0.2 rouge */
   if (!T06R_Init(&s_rampe_carte, EssaiRampe_Envoyer, HAL_GetTick()))
   {
     Console_Ecrire("ERREUR : T06R_Init\r\n");
+  }
+  if (!T06F_Init(T06_Pcb04_EcrireSorties, &s_rampe_pcb04, HAL_GetTick()))
+  {
+    Console_Ecrire("ERREUR : T06F_Init\r\n");
   }
 #endif
   Noeud_Init(HAL_GetTick());
@@ -207,6 +224,7 @@ int main(void)
 #endif
 #if (ESA_NOEUD == ESA_NOEUD_HAUT) && ESSAI_RAMPE
     T06R_Tache(maintenant);       /* detecteur IR de la rampe, 0x310 / 0x311 */
+    T06F_Tache(maintenant);       /* feu de la rampe : vert libre, rouge occupee, rouge clignotant non fiable */
 #endif
     T07_Tache(maintenant);        /* clignotement et mise a jour des DEL */
     CanEsa_Tache(maintenant);     /* annule les envois CAN bloques */

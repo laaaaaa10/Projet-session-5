@@ -15,6 +15,9 @@
  *   rampe sens reflexion     véhicule = porteuse reçue
  *   rampe sens faisceau      véhicule = faisceau coupé
  *   rampe lire               comme une IR_LECTURE_CMD 0x302 [2] reçue : envoie 0x311
+ *   rampe feu auto | vert | rouge | eteint
+ *                            feu de la rampe : automatique (selon l'IR) ou forcé pour
+ *                            vérifier le câblage (P0.1 vert, P0.2 rouge)
  * canal / bit / sens redémarrent la détection sans reflasher ; reporter ensuite les
  * bonnes valeurs dans t06_rampe.h.
  *
@@ -29,6 +32,9 @@
 
 void EssaiRampe_Aide(void);
 bool EssaiRampe_Executer(char **jetons, uint8_t n);   /* true si la commande est « rampe » */
+
+/* main.c : MikroBus où la PCB-04 de la rampe a été trouvée au démarrage (1 ou 2, 0 = aucun). */
+void EssaiRampe_DefinirMikroBus(uint8_t mikrobus);
 
 /* À passer à T06R_Init à la place de CanEsa_Envoyer : envoie et affiche la trame. */
 bool EssaiRampe_Envoyer(uint16_t id, const uint8_t *data, uint8_t dlc);

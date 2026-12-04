@@ -18,7 +18,7 @@
 
 /* Ce projet : STM32 BAS */
 #ifndef ESA_NOEUD
-#define ESA_NOEUD   ESA_NOEUD_BAS
+#define ESA_NOEUD   ESA_NOEUD_HAUT
 #endif
 
 #endif /* INC_ESA_NOEUD_H_ */

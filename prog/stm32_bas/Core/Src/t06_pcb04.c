@@ -120,10 +120,16 @@ static bool initialiser(T06_Pcb04 *carte)
     {
         return false;
     }
-    /* P0.0-P0.7 : entrées (valeur par défaut du TCA6416A, réimposée au cas où) */
+    /* P0 : sorties demandées (feu de la rampe), niveau écrit avant le passage en sortie */
+    if ((carte->sorties_p0 != 0u) && (TCA6416A_WritePort(&carte->cb.tca, 0u, carte->niveaux_p0) != HAL_OK))
+    {
+        return false;
+    }
+    /* P0.0-P0.7 : entrées (valeur par défaut du TCA6416A, réimposée au cas où), sauf ces sorties */
     for (uint8_t broche = 0u; broche < 8u; broche++)
     {
-        if (TCA6416A_PinMode(&carte->cb.tca, broche, TCA6416A_INPUT) != HAL_OK)
+        uint8_t mode = (((carte->sorties_p0 >> broche) & 1u) != 0u) ? TCA6416A_OUTPUT : TCA6416A_INPUT;
+        if (TCA6416A_PinMode(&carte->cb.tca, broche, mode) != HAL_OK)
         {
             return false;
         }
@@ -219,6 +225,8 @@ bool T06_Pcb04_Init(T06_Pcb04 *carte, I2C_HandleTypeDef *hi2c, TIM_HandleTypeDef
     carte->pwm_demarre = false;
     carte->echecs_consecutifs = 0u;
     carte->reprises = 0u;
+    carte->sorties_p0 = 0u;
+    carte->niveaux_p0 = 0xFFu;
     carte->pret = initialiser(carte);
     carte->t_prochain_essai = HAL_GetTick() + DELAI_ENTRE_ESSAIS_MS;
     return carte->pret;
@@ -228,4 +236,47 @@ T06_Carte T06_Pcb04_Interface(T06_Pcb04 *carte)
 {
     T06_Carte interface = { choisir_emetteur, lire_recepteurs, carte };
     return interface;
+}
+
+bool T06_Pcb04_DefinirSorties(T06_Pcb04 *carte, uint8_t masque, uint8_t niveaux)
+{
+    if (carte == NULL)
+    {
+        return false;
+    }
+    carte->sorties_p0 = masque;
+    carte->niveaux_p0 = niveaux;
+    if (!carte->pret)
+    {
+        return false;                                     /* appliqué à la prochaine initialisation */
+    }
+    if (!noter(carte, TCA6416A_WritePort(&carte->cb.tca, 0u, niveaux)))
+    {
+        return false;
+    }
+    for (uint8_t broche = 0u; broche < 8u; broche++)
+    {
+        if ((((masque >> broche) & 1u) != 0u) &&
+            !noter(carte, TCA6416A_PinMode(&carte->cb.tca, broche, TCA6416A_OUTPUT)))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool T06_Pcb04_EcrireSorties(void *ctx, uint8_t niveaux)
+{
+    T06_Pcb04 *carte = (T06_Pcb04 *)ctx;
+
+    if (carte == NULL)
+    {
+        return false;
+    }
+    carte->niveaux_p0 = niveaux;                          /* réappliqué après une reprise */
+    if (!disponible(carte))
+    {
+        return false;
+    }
+    return noter(carte, TCA6416A_WritePort(&carte->cb.tca, 0u, niveaux));
 }

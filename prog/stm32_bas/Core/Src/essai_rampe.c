@@ -9,12 +9,20 @@
 
 #include "essai_rampe.h"
 #include "t06_rampe.h"
+#include "t06_feu.h"
 #include "console.h"
 #include "esa_can.h"
 #include "esa_can_ids.h"
 #include "main.h"
 #include <stdlib.h>
 #include <string.h>
+
+static uint8_t s_mikrobus = 0u;
+
+void EssaiRampe_DefinirMikroBus(uint8_t mikrobus)
+{
+    s_mikrobus = mikrobus;
+}
 
 static const char *nom_etat(T06_Etat e)
 {
@@ -51,7 +59,19 @@ void EssaiRampe_Aide(void)
                    "  rampe canal <0-7>                sortie S du TMUX1308 reliee a IR_PWM\r\n"
                    "  rampe bit <0-7>                  bit P0.x relie a IR_OUT\r\n"
                    "  rampe sens reflexion | faisceau  vehicule = porteuse recue | faisceau coupe\r\n"
-                   "  rampe lire                       comme 0x302 [2] recue : envoie 0x311\r\n");
+                   "  rampe lire                       comme 0x302 [2] recue : envoie 0x311\r\n"
+                   "  rampe feu auto|vert|rouge|eteint feu de la rampe (auto = selon l'IR)\r\n");
+}
+
+static const char *nom_feu(T06F_Affichage a)
+{
+    switch (a)
+    {
+        case T06F_VERT:             return "vert";
+        case T06F_ROUGE:            return "rouge";
+        case T06F_ROUGE_CLIGNOTANT: return "rouge clignotant";
+        default:                    return "eteint";
+    }
 }
 
 static void cmd_etat(void)
@@ -64,11 +84,17 @@ static void cmd_etat(void)
     Console_Printf("Rampe : %s, %s%s | evenements %u\r\n", nom_etat(T06R_LireEtat()),
                    T06R_EstValide() ? "VALIDE" : "NON FIABLE", T06R_Parasite() ? ", PARASITE" : "",
                    T06R_Compteur());
+    Console_Printf("  PCB-04 : %s\r\n",
+                   (s_mikrobus == 1u) ? "MikroBus 1 (I2C3 PA8/PC9, PWM TIM3 CH4 / PB1)" :
+                   (s_mikrobus == 2u) ? "MikroBus 2 (I2C1 PB6/PB9, PWM TIM2 CH2 / PA1)" :
+                                        "AUCUNE trouvee au demarrage (essais sur le MikroBus 2)");
     Console_Printf("  cablage : emetteur S%u, recepteur P0.%u, sens %s\r\n", canal, bit,
                    reflexion ? "reflexion (porteuse recue = vehicule)" : "faisceau coupe (pas de porteuse = vehicule)");
     Console_Printf("  %lu cycles, %lu erreurs I2C, %lu parasites | %lu x 0x310, %lu x 0x311, %lu non envoyees\r\n",
                    (unsigned long)s.cycles, (unsigned long)s.erreurs_carte, (unsigned long)s.parasites,
                    (unsigned long)s.changements, (unsigned long)s.complets, (unsigned long)s.trames_non_envoyees);
+    Console_Printf("  feu : %s (%s), %lu erreurs d'ecriture\r\n", nom_feu(T06F_LireAffichage()),
+                   (T06F_LireMode() == T06F_AUTO) ? "automatique" : "FORCE", (unsigned long)T06F_ErreursEcriture());
 }
 
 static void ligne_port(const char *titre, uint8_t niveaux)
@@ -89,7 +115,8 @@ static void cmd_brut(void)
     T06R_LireCablage(&canal, &bit, &reflexion);
     T06R_LireBruts(&ambiant, &mesure);
 
-    Console_Ecrire("# = sortie basse (porteuse recue). P0.5-P0.7 : capteurs d'etage (pas la rampe).\r\n");
+    Console_Ecrire("# = niveau bas (porteuse recue). P0.1 / P0.2 : feu vert / rouge (sorties, # = allume).\r\n"
+                   "P0.5-P0.7 : capteurs d'etage (pas la rampe).\r\n");
     Console_Printf("Recepteur attendu sur P0.%u, emetteur S%u.\r\n", bit, canal);
     Console_Ecrire("    port 0             01234567\r\n");
     ligne_port("emetteur eteint", ambiant);
@@ -145,6 +172,16 @@ bool EssaiRampe_Executer(char **j, uint8_t n)
         uint8_t cible = 2u;
         T06R_TraiterTrame(CAN_ID_IR_LECTURE_CMD, 1u, &cible);
     }
+    else if ((n == 3u) && (strcmp(j[1], "feu") == 0) &&
+             ((strcmp(j[2], "auto") == 0) || (strcmp(j[2], "vert") == 0) ||
+              (strcmp(j[2], "rouge") == 0) || (strcmp(j[2], "eteint") == 0)))
+    {
+        T06F_Mode mode = (strcmp(j[2], "vert") == 0)   ? T06F_FORCE_VERT :
+                         (strcmp(j[2], "rouge") == 0)  ? T06F_FORCE_ROUGE :
+                         (strcmp(j[2], "eteint") == 0) ? T06F_FORCE_ETEINT : T06F_AUTO;
+        T06F_Forcer(mode);
+        Console_Printf("Feu de la rampe : %s\r\n", (mode == T06F_AUTO) ? "automatique (selon l'IR)" : j[2]);
+    }
     else if ((n == 3u) && (strcmp(j[1], "canal") == 0) && lire_0_7(j[2], &valeur))
     {
         appliquer(valeur, bit, reflexion);
@@ -161,7 +198,7 @@ bool EssaiRampe_Executer(char **j, uint8_t n)
     else
     {
         Console_Ecrire("Usage : rampe | rampe brut | rampe lire | rampe canal <0-7> | rampe bit <0-7>\r\n"
-                       "        rampe sens reflexion | rampe sens faisceau\r\n");
+                       "        rampe sens reflexion | rampe sens faisceau | rampe feu auto|vert|rouge|eteint\r\n");
     }
     return true;
 }

@@ -15,12 +15,13 @@
  *              porteuse 38 kHz vers la DEL IR D1 (IR928-6C-F) par le transistor Q1
  *   3 IR_OUT → P0.<T06R_BIT_RECEPTEUR> du TCA6416A (connecteur J1 de la PCB-04) :
  *              sortie du TSSP4038 (U1), basse = porteuse reçue
- *   4 GLED, 5 RLED : feu vert / rouge, PAS gérés ici (aucune trame CAN prévue pour le feu)
+ *   4 GLED → P0.1, 5 RLED → P0.2 : feu vert / rouge, géré par t06_feu (selon cet état)
  *   6 GND
- * La DEL IR et le récepteur sont sur la même carte : on suppose une détection par
- * réflexion sur le véhicule (T06R_PRESENCE_SI_PORTEUSE = 1). À VALIDER SUR LE BANC,
- * comme le canal et le bit (commandes « rampe brut », « rampe canal », « rampe bit »,
- * « rampe sens » d'essai_rampe).
+ * Relevé sur le banc le 4 déc. 2026 (STM32 seule, PCB-04 sur le MikroBus 1) : canal S0
+ * et bit P0.3 confirmés ; sens FAISCEAU : sans véhicule, le récepteur reçoit la porteuse
+ * de la DEL IR et un véhicule la coupe (T06R_PRESENCE_SI_PORTEUSE = 0), comme pour les
+ * places du BAS. Commandes de banc : « rampe brut », « rampe canal », « rampe bit »,
+ * « rampe sens » d'essai_rampe.
  *
  * Ce module ne touche pas au matériel : il passe par l'interface T06_Carte de t06_ir.h
  * (t06_pcb04.c la fournit ; les tests sur PC la simulent).
@@ -55,7 +56,7 @@
 #include <stdint.h>
 #include "t06_ir.h"     /* T06_Carte, T06_EnvoyerTrame, T06_Etat */
 
-/* ---- Câblage (à confirmer sur le banc ; voir le plan de câblage) ---- */
+/* ---- Câblage (confirmé sur le banc le 4 déc. 2026 ; voir le plan de câblage) ---- */
 #ifndef T06R_CANAL_EMETTEUR
 #define T06R_CANAL_EMETTEUR          0u      /* S0 du TMUX1308 (PCB-04 J2 broche 1) → PCB-09 J1 broche 2 */
 #endif
@@ -63,9 +64,9 @@
 #define T06R_BIT_RECEPTEUR           3u      /* P0.3 du TCA6416A (PCB-04 J1 broche 4) ← PCB-09 J1 broche 3 */
 #endif
 /* 1 = véhicule présent quand la porteuse est reçue (réflexion sur le véhicule) ;
- * 0 = véhicule présent quand la porteuse n'est plus reçue (faisceau coupé). */
+ * 0 = véhicule présent quand la porteuse n'est plus reçue (faisceau coupé) : relevé au banc. */
 #ifndef T06R_PRESENCE_SI_PORTEUSE
-#define T06R_PRESENCE_SI_PORTEUSE    1
+#define T06R_PRESENCE_SI_PORTEUSE    0
 #endif
 
 /* ---- Paramètres ---- */
