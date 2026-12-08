@@ -440,7 +440,7 @@ class BancPeripheriques(BancEcran):
 
 
 def main(argv=None, *, moteurs_reels=False):
-    parser = argparse.ArgumentParser(description='Borne avec moteurs CAN réels et confirmations opérateur de rampe.' if moteurs_reels else __doc__)
+    parser = argparse.ArgumentParser(description='Borne avec moteurs CAN réels ; rampe opérateur ou --rampe reelle.' if moteurs_reels else __doc__)
     parser.add_argument('--rampe', choices=('simulee', 'reelle'), default='simulee')
     parser.add_argument('--radar', choices=('reel', 'desactive'), default='reel')
     parser.add_argument('--rfid-simule', action='store_true')
@@ -452,8 +452,8 @@ def main(argv=None, *, moteurs_reels=False):
     parser.add_argument('--persistant', action='store_true', help='conserver les données entre démarrages')
     parser.add_argument('--donnees', type=Path, help='stockage durable (avec --persistant)')
     args, autres = parser.parse_known_args(argv)
-    if moteurs_reels and (args.places_simulees or args.barriere_simulee or args.rfid_simule or args.rampe != 'simulee'):
-        parser.error('Profil moteurs : places, barrière et RFID réels ; rampe par confirmations opérateur')
+    if moteurs_reels and (args.places_simulees or args.barriere_simulee or args.rfid_simule):
+        parser.error('Profil moteurs : places, barrière et RFID réels requis')
     if args.donnees and not args.persistant:
         parser.error('--donnees exige --persistant')
     donnees = (args.donnees or Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))

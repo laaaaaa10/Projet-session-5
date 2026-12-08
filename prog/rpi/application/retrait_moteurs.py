@@ -9,7 +9,10 @@ class SupervisionMoteurs(SupervisionPeripheriques):
         etat = super().instantane()
         for a in etat['anomalies']:
             if a['code'] == 'BANC_MATERIEL_SIMULE':
-                a.update(code='RAMPE_OPERATEUR', message='Moteurs sur CAN réel ; entrée et sortie confirmées par opérateur. '
+                rampe_reelle = self.profil.get('IR_rampe') == 'REEL'
+                a.update(code='POSITIONS_MOTEURS_ESTIMEES' if rampe_reelle else 'RAMPE_OPERATEUR',
+                         message=('Moteurs et IR de rampe sur CAN réel. ' if rampe_reelle else
+                                  'Moteurs sur CAN réel ; entrée et sortie confirmées par opérateur. ') +
                          'Rotation par comptage de pas, bras par durée : positions estimées.')
         return etat
 
@@ -26,6 +29,9 @@ class RetraitMoteurs(RetraitPeripheriques):
     def _injecter(self, action):
         g, can = self.gestion, self.gestion.can
         try:
+            # Integration rampe de William dans la borne : Sedrick Noiseux.
+            if self.rampe_reelle and action in ('rampe-libre', 'entree', 'avance', 'arrivee-sortie', 'sortie'):
+                raise ValueError('Rampe réelle : confirmation opérateur désactivée, attendre la mesure IR')
             if action == 'referencer':
                 if (self.etat_service() not in ('ARRET_VERROUILLE', 'HORS_SERVICE')
                         or self.entree.active or self.entree.incident or g.occupe

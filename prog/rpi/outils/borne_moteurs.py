@@ -1,4 +1,4 @@
-"""Assemblage de la borne : moteurs CAN réels et rampe confirmée par opérateur.
+"""Assemblage de la borne : moteurs CAN réels, rampe CAN ou opérateur.
 
 Adaptation et intégration : Sedrick Noiseux, 2026-12-03.
 Réutilise les propriétaires T02/T04/T11/T12/T13 et le stockage de la borne.
@@ -35,7 +35,8 @@ class BorneMoteurs(BancPeripheriques):
         self.services.simulation = False
         self.pont.simulation = not self.rfid_reel
         self.services.heartbeat.etat = self._etat_heartbeat
-        self.profil.update(moteurs_securite='CAN_REEL_POSITION_ESTIMEE', IR_rampe='CONFIRMATIONS_OPERATEUR')
+        self.profil.update(moteurs_securite='CAN_REEL_POSITION_ESTIMEE',
+                           IR_rampe='REEL' if self.rampe_reelle else 'CONFIRMATIONS_OPERATEUR')
         self.bouton_operateur.setText('Opérateur / moteurs')
         self.bouton_arret = QPushButton('ARRÊT', self.ecran)
         self.bouton_arret.setStyleSheet('background:#a52121;color:white;font-size:18px;font-weight:bold')
@@ -43,7 +44,7 @@ class BorneMoteurs(BancPeripheriques):
         self._positionner_operateur()
 
     def _creer_can(self, **_):
-        self.can_mixte = CanMoteurs(self.port)
+        self.can_mixte = CanMoteurs(self.port, rampe_reelle=self.rampe_reelle)
         self.can_mixte.arbitre_mecanique = ArbitreEntree()
         self.securite_moteurs = SecuriteMoteurs(self.can_mixte)
         return self.can_mixte
@@ -73,7 +74,7 @@ class BorneMoteurs(BancPeripheriques):
             autoriser=lambda: self._autoriser_entree(True), publier=self.tracer,
             fabrique=self._fabrique_barriere)
         entree = EntreeInterverrouillee(barriere, depot, autoriser=self._autoriser_entree,
-            capteurs=self.capteurs, rampe_reelle=False, injecter=self.injecter,
+            capteurs=self.capteurs, rampe_reelle=self.rampe_reelle, injecter=self.injecter,
             publier=self.tracer, delai_total=600, moteurs_reels=True)
         can.abonner([0x310, 0x311], entree.traiter_trame)
         can.arbitre_mecanique.entree = entree
@@ -98,10 +99,10 @@ class BorneMoteurs(BancPeripheriques):
         gestion = creer_gestion_retrait(can, stationnement, t04, demande=demande,
             securite=self.securite_moteurs, journal=Path(dossier) / 'mecanique.sqlite3',
             table_ir=TABLE_IR_VALIDEE, ordre_sortie='elevation_rotation',
-            delai_mouvement=DELAI_MOUVEMENT, delai_ir=30, sortie_operateur=True)
+            delai_mouvement=DELAI_MOUVEMENT, delai_ir=30, sortie_operateur=not self.rampe_reelle)
         self.retrait = RetraitMoteurs(gestion, t04=t04, dossier=dossier,
             securite=self.securite_moteurs, supervision=t13, commandes=self.commandes,
-            entree=self.services.entree, rampe_reelle=False, publier=self.file.put,
+            entree=self.services.entree, rampe_reelle=self.rampe_reelle, publier=self.file.put,
             admission=self.admission, reservations=self.services.reservation, dossier_journal=self.dossier)
         t13.facturation, t13.modele = t04, stationnement
         adaptateur = AdaptateurPeripheriques(retrait=self.retrait, depot=depot,
@@ -144,13 +145,19 @@ class BorneMoteurs(BancPeripheriques):
 
     def _franchissement_simule(self, numero, place):
         self.afficher(f'Billet {numero:06d}, place {place} : préparation de la fourche, barrière fermée. '
-                      'Attendre son ouverture, avancer la voiture puis confirmer le franchissement dans Opérateur.')
+                      + ('Attendre son ouverture puis avancer la voiture ; franchissement détecté par l’IR.'
+                         if self.rampe_reelle else
+                         'Attendre son ouverture, avancer la voiture puis confirmer le franchissement dans Opérateur.'))
 
     def demarrer(self, *, afficher_fenetre=True, plein_ecran=True):
-        self.afficher('BORNE AVEC MOTEURS RÉELS — rampe confirmée par opérateur.')
+        self.afficher('BORNE AVEC MOTEURS RÉELS — ' + ('IR de rampe réel.' if self.rampe_reelle else 'rampe confirmée par opérateur.'))
         self.afficher('Arrêter la boucle cansend heartbeat et toute autre application CAN avant cet écran.')
-        self.afficher('Opérateur : fermer la barrière, confirmer rampe libre, puis référencer. PC : Réinitialiser puis Remettre en service.')
-        self.afficher('Au retrait : confirmer voiture arrivée en sortie, puis voiture retirée après retour mécanique.')
+        if self.rampe_reelle:
+            self.afficher('Fermer la barrière, attendre IR rampe libre, puis référencer. PC : Réinitialiser puis Remettre en service.')
+            self.afficher('L’IR détecte entrée, franchissement, arrivée et départ. Retirer la voiture après le retour mécanique.')
+        else:
+            self.afficher('Opérateur : fermer la barrière, confirmer rampe libre, puis référencer. PC : Réinitialiser puis Remettre en service.')
+            self.afficher('Au retrait : confirmer voiture arrivée en sortie, puis voiture retirée après retour mécanique.')
         if afficher_fenetre:
             self.ecran.demarrer(plein_ecran=plein_ecran)
         self._started = True
@@ -168,6 +175,14 @@ class BorneMoteurs(BancPeripheriques):
                 'ATTENTE_RETRAIT_MANUEL': 'Retour terminé. Retirer la voiture, puis confirmer « Voiture retirée ».',
                 'RETOUR_NIVEAU_0': 'Retour mécanique en cours. Attendre sa fin avant de retirer la voiture.',
             }.get(phase, '')
+            if self.rampe_reelle:
+                consigne = {
+                    'ATTENTE_PRESENCE_SORTIE': 'Attente de la détection IR du véhicule en sortie.',
+                    'ATTENTE_RETRAIT_MANUEL': 'Retour terminé. Retirer la voiture : l’IR confirme son départ.',
+                    'RETOUR_NIVEAU_0': 'Retour mécanique en cours. Attendre sa fin avant de retirer la voiture.',
+                }.get(phase, '')
+                presence = self.can_mixte.presence_rampe()
+                consigne = 'IR rampe : ' + {None: 'INCONNU / NON FIABLE', True: 'OCCUPÉE', False: 'LIBRE'}[presence] + '. ' + consigne
             cause = s.diagnostic()['premier_arret']
             statut = ('Cause initiale de l’arrêt : ' + cause['raison'] if cause else
                       erreur or s.incident or 'Références CAN confirmées')
@@ -183,7 +198,7 @@ class BorneMoteurs(BancPeripheriques):
             self.operateur.setStyleSheet('QFrame {background:#101b27;border:1px solid #526078;} '
                 'QPushButton {font-size:15px;min-height:42px;padding:6px;} QLabel {font-size:14px;border:none;}')
             layout = QGridLayout(self.operateur)
-            titre = QLabel('Moteurs réels • Rampe : confirmations opérateur')
+            titre = QLabel('Moteurs réels • Rampe : ' + ('IR réel' if self.rampe_reelle else 'confirmations opérateur'))
             layout.addWidget(titre, 0, 0, 1, 2)
             retour = QPushButton('Retour à la borne')
             retour.clicked.connect(self.operateur.hide)
@@ -195,6 +210,9 @@ class BorneMoteurs(BancPeripheriques):
                        ('3. Référencer les moteurs', 'referencer'), ('Voiture devant barrière', 'entree'),
                        ('Franchissement effectué', 'avance'), ('Voiture arrivée en sortie', 'arrivee-sortie'),
                        ('Voiture retirée', 'sortie'), ('ARRÊT', 'arret'), ('Quitter', 'fin')]
+            if self.rampe_reelle:
+                actions = [('1. Fermer la barrière', 'fermer-barriere'), ('2. Référencer les moteurs', 'referencer'),
+                           ('ARRÊT', 'arret'), ('Quitter', 'fin')]
             for i, (texte, action) in enumerate(actions):
                 bouton = QPushButton(texte)
                 bouton.clicked.connect(lambda _, a=action: self._action_operateur(a))

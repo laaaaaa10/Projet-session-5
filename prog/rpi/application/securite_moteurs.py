@@ -105,6 +105,9 @@ class SecuriteMoteurs:
                     return
                 if not self.pret or self.origine or not self._hb_frais() or not self._etats_frais():
                     raise RuntimeError('Mécanique non référencée ou surveillance perdue')
+                if self.can.rampe_reelle and self.can.presence_rampe() is None:
+                    self._bloquer('IR rampe absent, invalide ou périmé')
+                    raise RuntimeError(self.incident)
                 if self.entree is None or self.entree.barriere.est_ouverte() is not False or self.entree.incident:
                     raise RuntimeError('Barrière fermée et entrée sans incident requises')
                 if self.mouvement is not None:
@@ -198,8 +201,9 @@ class SecuriteMoteurs:
                 raise RuntimeError('Attendre les trois cartes et leurs états CAN')
             if self.etats[0x210][1][2] != 0:
                 raise RuntimeError('Rotation différente de 0 : réaligner et réinitialiser le STM32 Haut')
-            if self.entree is None or self.entree.barriere.est_ouverte() is not False or self.can.rampe is not False:
-                raise RuntimeError('Fermer la barrière et confirmer la rampe libre')
+            if self.entree is None or self.entree.barriere.est_ouverte() is not False or self.can.presence_rampe() is not False:
+                raise RuntimeError('Barrière fermée et IR rampe frais indiquant libre requis' if self.can.rampe_reelle
+                                   else 'Fermer la barrière et confirmer la rampe libre')
             seq = self.can.arbitre_mecanique.sequence()
             self.origine = {'seq': seq, 'debut': self.horloge(), 'acks': set()}
             self.pret = self.intervention = False
@@ -214,6 +218,12 @@ class SecuriteMoteurs:
     def actualiser(self):
         with self._verrou:
             t = self.horloge()
+            if self.can.rampe_reelle and (self.pret or self.origine):
+                presence = self.can.presence_rampe()
+                if presence is None:
+                    self._bloquer('IR rampe absent, invalide ou périmé')
+                elif self.origine and presence:
+                    self._bloquer('Rampe occupée pendant le référencement')
             if (self.pret or self.origine) and (not self._hb_frais(disponibles=self.origine is None)
                                                or not self.boucle_vivante()):
                 self._bloquer('Surveillance perdue (cartes ou travailleur application)')
@@ -254,7 +264,7 @@ class SecuriteMoteurs:
         with self._verrou:
             valide = self.pret and self._hb_frais() and self._etats_frais() and self.boucle_vivante()
             bras = self.etats.get(0x220, (0, bytes(4)))[1][2]
-            return ObservationServiceT13(self.horloge(), rampe_occupee=self.can.rampe,
+            return ObservationServiceT13(self.horloge(), rampe_occupee=self.can.presence_rampe(),
                 defauts_leves=valide, intervention_confirmee=valide and self.intervention,
                 bras_retracte_sur=valide and bras == 1 and self.mouvement is None,
                 reference_verticale=valide, reference_angulaire=valide,
@@ -285,5 +295,6 @@ class SecuriteMoteurs:
                     'premier_arret': deepcopy(self._premier_arret),
                     'etats': {f'{i:03X}': {'valeur': d[2], 'age_s': round(self.horloge() - t, 2)}
                               for i, (t, d) in self.etats.items()},
-                    'rampe': 'CONFIRMATION_OPERATEUR', 'rotation': 'COMPTAGE_PAS_ORIGINE_MANUELLE',
+                    'rampe': 'IR_CAN_REEL' if self.can.rampe_reelle else 'CONFIRMATION_OPERATEUR',
+                    'presence_rampe': self.can.presence_rampe(), 'rotation': 'COMPTAGE_PAS_ORIGINE_MANUELLE',
                     'bras': 'POSITION_ESTIMEE_PAR_DUREE', 'delai_mouvement_s': DELAI_MOUVEMENT}

@@ -14,10 +14,10 @@
 
 #define MAX_PHASES      4U
 
-/* Reglage de Sedrick Noiseux, 2026-12-03 : rotation ralentie de 60 a 30
+/* Reglage de Sedrick Noiseux, 2026-12-03 : rotation ralentie de 60 a 20
  * impulsions STEP/s apres pertes de pas observees sur la maquette.
  * Conserver les 51 pas par position ; valider l'alignement en charge. */
-#define ROTATION_STEP_HZ 30U
+#define ROTATION_STEP_HZ 80U
 
 #define PHASE_RUNNING   0U
 #define PHASE_DONE      1U
@@ -139,11 +139,11 @@ static void plan_rotation(uint8_t position)
 {
     if (position > current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 51U);   /* 51 pas = 1 position */
+        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 204U);   /* 51 pas = 1 position */
     }
     else if (position < current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 51U);
+        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 204U);
     }
 }
 

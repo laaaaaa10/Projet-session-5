@@ -35,6 +35,10 @@ class FirmwareDouble(contrats.Capture):
         super().__init__()
         self.niveau = self.rotation = self.bras = self.ref = 0
         self.masque = self.compteur_ir = self.compteur_hb = 0
+        self.presence_rampe = False
+        self.compteur_rampe = 0
+        self.validite_rampe = True
+        self.repondre_rampe = True
         self.etat_borne = 1
         self.queue = SimpleQueue()
         self.fins = []
@@ -55,6 +59,12 @@ class FirmwareDouble(contrats.Capture):
         self.masque = self.masque | (1 << indice) if present else self.masque & ~(1 << indice)
         self.compteur_ir = (self.compteur_ir + 1) % 256
         self.recevoir(0x300, [indice, int(present), self.compteur_ir])
+
+    def rampe(self, present):
+        if present != self.presence_rampe:
+            self.presence_rampe = present
+            self.compteur_rampe = (self.compteur_rampe + 1) % 256
+            self.recevoir(0x310, [0, int(present), self.compteur_rampe])
 
     def actualiser(self):
         t = time.monotonic()
@@ -97,7 +107,10 @@ class FirmwareDouble(contrats.Capture):
                     if not self.bloquer_fin:
                         self.fins.append((t + .12, fin))
             elif ident == 0x302:
-                self.recevoir(0x301, [self.masque & 255, self.masque >> 8, self.compteur_ir, 1])
+                if d[0] in (1, 255):
+                    self.recevoir(0x301, [self.masque & 255, self.masque >> 8, self.compteur_ir, 1])
+                if d[0] in (2, 255) and self.repondre_rampe:
+                    self.recevoir(0x311, [int(self.presence_rampe), self.compteur_rampe, int(self.validite_rampe)])
             elif ident == 0x080:
                 self.recevoir(0x320, [0, 8])
             elif ident in (0x130, 0x340):
@@ -123,6 +136,7 @@ class TestsBorneMoteurs(unittest.TestCase):
     solde = periph.TestsParcoursPeripheriques.solde
     confirmer_depot = periph.TestsParcoursPeripheriques.confirmer_depot
     ir_reels = False
+    rampe_reelle = False
 
     def setUp(self):
         self.temp = TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -134,9 +148,10 @@ class TestsBorneMoteurs(unittest.TestCase):
         self.client = ClientSupervision(self.transport, self.journal, repetition=.2)
         self.transport.demarrer(); self.addCleanup(self.client.fermer)
         self.physique = FirmwareDouble(); self.addCleanup(self.physique.arreter)
+        self.capteurs_stm = self.physique
         self.b = BorneMoteurs(self.racine / 'pi', configuration=self.config,
             dossier_donnees=self.racine / 'donnees',
-            port=PortMoteurs(self.physique, simulation=True), radar_reel=False,
+            port=PortMoteurs(self.physique, simulation=True), radar_reel=False, rampe_reelle=self.rampe_reelle,
             fabrique_barriere=lambda: CommandeBarriere(simulation=True), afficher=lambda _: None)
         self.addCleanup(self.fermer)
         with patch('exemples.simulateur_ascenseur.SimulateurAscenseur', side_effect=AssertionError('simulateur interdit')), \
@@ -150,8 +165,9 @@ class TestsBorneMoteurs(unittest.TestCase):
         self.attendre(lambda: self.b.service.etat == 'ARRET_VERROUILLE')
         self.b.injecter('fermer-barriere')
         self.attendre(lambda: self.b.services.entree.barriere.est_ouverte() is False)
-        self.b.injecter('rampe-libre')
-        self.attendre(lambda: self.b.can_mixte.rampe is False)
+        if not self.rampe_reelle:
+            self.b.injecter('rampe-libre')
+        self.attendre(lambda: self.b.can_mixte.presence_rampe() is False)
         self.b.injecter('referencer')
         self.attendre(lambda: self.b.securite_moteurs.pret)
         self.commander('REINITIALISER')

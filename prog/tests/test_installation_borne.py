@@ -49,8 +49,17 @@ class TestsInstallationBorne(unittest.TestCase):
                 self.assertIn('esa-borne-moteurs', lanceur.read_text())
                 self.assertEqual(comptes.read_text(), 'soldes à conserver')
                 self.assertEqual(json.loads(mqtt.read_text())['ESA_MQTT_HOTE'], 'mon-broker')
+                self.assertNotIn('--rampe reelle', lanceur.read_text())
+                self.assertEqual(installer_pi.main([*base_args, '--rampe', 'reelle']), 0)
+                self.assertIn('--rampe reelle', lanceur.read_text())
+                self.assertEqual(installer_pi.main(base_args), 0)
+                self.assertIn('--rampe reelle', lanceur.read_text())
+                self.assertEqual(installer_pi.main([*base_args, '--rampe', 'operateur']), 0)
+                self.assertNotIn('--rampe reelle', lanceur.read_text())
+                self.assertEqual(installer_pi.main([*base_args, '--rampe', 'reelle']), 0)
                 self.assertEqual(installer_pi.main([*base_args, '--sans-moteurs']), 0)
                 self.assertNotIn('esa-borne-moteurs', lanceur.read_text())
+                self.assertNotIn('--rampe reelle', lanceur.read_text())
 
     def test_fichier_etranger_et_import_sur_donnees_existantes_refuses(self):
         with TemporaryDirectory() as tmp:

@@ -22,6 +22,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "t06_pcb04.h"
+#include "t06_rampe.h"
+#include "t06_feu.h"
 #include "parking_high.h"
 #include "stepper_motor.h"
 #include "drive_motor.h"
@@ -64,6 +67,11 @@ TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim12;
 
 /* USER CODE BEGIN PV */
+/* Integration rampe : Sedrick Noiseux, 2026-12-07.
+ * T06 de William MacDonald, partage I2C1 avec les capteurs de Javier.
+ * P0.1/P0.2 : feu ; P0.3 : IR ; P0.5..7 restent les entrees d'etage. */
+static T06_Pcb04 s_rampe_pcb04;
+static T06_Carte s_rampe_carte;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -124,10 +132,17 @@ int main(void)
   MX_TIM12_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
+  /* Liberer/configurer le bus AVANT l'initialisation des capteurs d'etage. */
+  (void)T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2);
+  s_rampe_carte = T06_Pcb04_Interface(&s_rampe_pcb04);
+  (void)T06_Pcb04_DefinirSorties(&s_rampe_pcb04, T06F_MASQUE_SORTIES, T06F_NIVEAUX_ETEINTS);
   ParkingHigh_Init(&hi2c1);
   (void)CanEsa_Init(&hcan1, false);                               /* code de William (T07) : CAN, heartbeat 0x041, DEL du niveau 2 */
   (void)T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
   Noeud_Init(HAL_GetTick());
+  /* CAN normal, aucun mode d'essai/loopback ni changement du reglage moteur. */
+  (void)T06R_Init(&s_rampe_carte, CanEsa_Envoyer, HAL_GetTick());
+  (void)T06F_Init(T06_Pcb04_EcrireSorties, &s_rampe_pcb04, HAL_GetTick());
   ParkingHighCan_Init();                                          /* T08 à T10 par CAN : commandes 0x100 / 0x110 / 0x120, arrêts, réarmement */
   (void)ParkingHigh_Home();                                       /* mise sous tension : bras rétracté, position 0, niveau 0 (départ de T11 / T12) */
   uint8_t button_before = 0U;
@@ -144,6 +159,8 @@ int main(void)
     uint32_t now = HAL_GetTick();
     Noeud_Tache(now);                                             /* code de William */
     T07_Tache(now);
+    T06R_Tache(now);
+    T06F_Tache(now);
     CanEsa_Tache(now);
     ParkingHigh_Process();
     ParkingHighCan_Task();
