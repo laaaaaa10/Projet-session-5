@@ -90,6 +90,7 @@ class EntreeInterverrouillee(SequenceEntree):
         self._billets = set()
         self.terminees = set()
         self.active, self.incident, self._fermeture = False, '', False
+        self._passage_observe = False
         self._compteur_source = None
         self._debut = None
         # Adaptation et intégration : Sedrick Noiseux. Les mouvements réels
@@ -100,6 +101,8 @@ class EntreeInterverrouillee(SequenceEntree):
         with self._controle:
             if self.active and self.transaction_id != transaction:
                 raise RuntimeError('Entrée déjà active')
+            if not self.active:
+                self._passage_observe = False
             self.active = True
             self.transaction_id, self.place = transaction, place
             self._debut = time.monotonic()
@@ -148,14 +151,32 @@ class EntreeInterverrouillee(SequenceEntree):
 
     def _vehicule_sur_rampe(self):
         # Appelé par T03 uniquement après une vraie transition 0x310.
-        if self._fermeture or self.incident:
+        if self._fermeture or self.incident or self._passage_observe:
+            return
+        # Sedrick Noiseux : la voiture peut franchir pendant l'ouverture.
+        # Mémoriser le passage ; finir l'ouverture avant de fermer et de lancer T11.
+        self._passage_observe = True
+        self.publier({'type': 'ENTREE', 'etape': 'FRANCHISSEMENT_MEMORISE'})
+
+    def _fermer_apres_passage(self):
+        if not self._passage_observe or self._fermeture or self.incident:
+            return
+        if self.barriere.interrompue or self.barriere.erreur:
+            self.interrompre(self.barriere.erreur or 'Barrière interrompue')
             return
         if self.barriere.est_ouverte() is not True:
-            self.interrompre('Franchissement avant fin estimée de l’ouverture')
+            return
+        # Une présence revenue entre-temps ne permet pas de fermer sur le véhicule.
+        if self.capteurs.presence_rampe() is not False:
+            return
+        permis, raison = self.autoriser(True)
+        if not permis:
+            self.interrompre(raison)
             return
         if not self.barriere.fermer():
             self.interrompre(self.barriere.derniere_raison)
             return
+        self._passage_observe = False
         self._fermeture = True
         self.publier({'type': 'ENTREE', 'etape': 'ATTENTE_FERMETURE_ESTIMEE'})
 
@@ -170,6 +191,8 @@ class EntreeInterverrouillee(SequenceEntree):
             if self.active and self.etape == EtapeEntree.REFUSEE and not self.incident:
                 self.interrompre(self.derniere_raison)       # refus après le billet (fourche ou barrière)
                 return
+            if self.active and self.etape == EtapeEntree.BARRIERE_OUVERTE:
+                self._fermer_apres_passage()
             if self._fermeture and self.barriere.est_ouverte() is False:
                 permis, raison = self.autoriser(True)
                 if not permis:
@@ -196,6 +219,7 @@ class EntreeInterverrouillee(SequenceEntree):
             self.incident = self.derniere_raison = raison or 'Arrêt verrouillé'
             self.etape = EtapeEntree.REFUSEE
             self._fermeture = False
+            self._passage_observe = False
             self.barriere.liberer()
             self.publier({'type': 'ENTREE_INTERROMPUE', 'raison': self.incident})
 

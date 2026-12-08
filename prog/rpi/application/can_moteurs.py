@@ -14,7 +14,9 @@ ETATS = {0x200: 5, 0x210: 4, 0x220: 4}
 LECTURES = {0x100: 2, 0x110: 2, 0x120: 3}
 JOURNAL = logging.getLogger(__name__)
 TRACES_MOTEURS = frozenset((*range(0x001, 0x005), *range(0x010, 0x014),
-                          *range(0x040, 0x044), 0x051, 0x053, *ETATS, 0x300, 0x301, 0x310, 0x311))
+                          *range(0x040, 0x044), 0x051, 0x053, *ETATS, 0x230,
+                          0x300, 0x301, 0x310, 0x311))
+# Sedrick Noiseux : conserver aussi les réponses T05 (UART fini, refus ou erreur).
 FRAICHEUR_RAMPE = 1.5  # lecture 0x302 toutes les secondes par ObservationsIR
 
 

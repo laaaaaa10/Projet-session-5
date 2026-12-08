@@ -21,6 +21,22 @@ class TestsBorneRampeReelle(unittest.TestCase):
     confirmer_depot = banc.TestsBorneMoteurs.confirmer_depot
     rampe_reelle = ir_reels = True
 
+    def test_passage_pendant_ouverture_termine_le_depot_sans_arret(self):
+        from modules.barriere import EtatBarriere
+        self.confirmer_depot()
+        self.b.ecran.page_billet._bouton_confirmer.click()
+        barriere = self.b.services.entree.barriere
+        self.attendre(lambda: barriere.commande is not None
+                      and barriere.commande.etat() == EtatBarriere.OUVERTURE)
+        self.assertTrue(self.b.services.depot.attend_vehicule)
+        self.physique.rampe(False)
+        self.attendre(lambda: self.b.services.depot.etape == EtapeDepot.TERMINE, 12000)
+        self.attendre(lambda: not self.b.services.entree.active)
+        self.assertEqual(self.b.services.entree.incident, '')
+        self.assertEqual(self.b.service.etat, 'EN_SERVICE')
+        self.assertEqual(self.b.t04.etat_transaction(self.numero), EtatTransaction.STATIONNEMENT)
+        self.assertFalse(any(i in (0x310, 0x311) for i, _ in self.physique.envoyees))
+
     def test_depot_retrait_complet_sans_confirmations_operateur(self):
         self.confirmer_depot()
         self.b.panneau_operateur()
