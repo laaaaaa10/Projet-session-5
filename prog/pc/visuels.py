@@ -25,8 +25,14 @@ ETATS = {
 }
 ACTIONS = {"ARRET_IMMEDIAT": "Arrêt immédiat", "METTRE_HORS_SERVICE": "Mettre hors service",
            "REMETTRE_EN_SERVICE": "Remettre en service", "REINITIALISER": "Réinitialiser",
-           "CONSULTER_SOLDE": "Consulter le solde", "AJOUTER_CREDIT": "Ajouter du crédit"}
+           "CONSULTER_SOLDE": "Consulter le solde", "AJOUTER_CREDIT": "Ajouter du crédit",
+           "INITIALISER_MOTEURS": "Initialiser les moteurs"}
 CODES = {
+    'INITIALISATION_EN_COURS': 'Fermeture automatique puis référencement',
+    'MOTEURS_INITIALISES': 'Barrière fermée et moteurs référencés',
+    'INITIALISATION_REFUSEE': 'Conditions d’initialisation non remplies',
+    'INITIALISATION_INTERROMPUE': 'Initialisation interrompue',
+    'AUTORISATION_EXPIREE': 'Nouvelle confirmation sur un état à jour requise',
     "TRANSACTION_A_TERMINER": "Fin de transaction attendue", "REARMEMENT_EN_COURS": "Réarmement en cours",
     "HORS_SERVICE": "Hors service", "EN_SERVICE": "En service", "ARRET_VERROUILLE": "Arrêt verrouillé",
     "CREDITE": "Crédit ajouté", "COMPTE_INCONNU": "Carte inconnue", "SYSTEME_NON_PRET": "Conditions de remise en service non remplies",

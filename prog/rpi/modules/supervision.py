@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from api.comptes import ConflitTransaction, ErreurStockage
 from commun.t13.protocole import (
-    ACTIONS_SERVICE, canal_commande, canal_reponse, decoder, id_valide,
+    ACTIONS_SERVICE, ACTIONS_MAINTENANCE, canal_commande, canal_reponse, decoder, id_valide,
     repartir_etat, reponse, valider_commande,
 )
 
@@ -14,6 +14,7 @@ class SupervisionT13:
     def __init__(self, comptes, transport, *, horloge=time.monotonic, periode=5.0, service=None):
         self.comptes, self.transport = comptes, transport
         self.service = service
+        self.maintenance = None
         self.horloge, self.periode = horloge, periode
         self._session = uuid4().hex
         self._revision = 0
@@ -52,6 +53,8 @@ class SupervisionT13:
                                   "Arret verrouille : intervention et reinitialisation requises"})
             if etat["incident_service"]:
                 anomalies.append({"code": etat["incident_service"], "message": etat["incident_service"]})
+        if self.maintenance is not None:
+            etat['maintenance'] = self.maintenance.instantane()
         return etat
 
     def _publier_resultats_service(self, resultats):
@@ -80,12 +83,26 @@ class SupervisionT13:
                 self._repondre(demande, "REFUSEE", "MESSAGE_INVALIDE", {"message": str(erreur)})
             return
         action, params = demande["commande"], demande["parametres"]
+        if action in ACTIONS_MAINTENANCE:
+            if self.maintenance is None:
+                self._repondre(demande, 'REFUSEE', 'MODULE_INDISPONIBLE')
+            else:
+                self._publier_resultats_service(self.maintenance.traiter(demande))
+            return
         if action in ACTIONS_SERVICE:
             if self.service is None:
                 self._repondre(demande, "REFUSEE", "MODULE_INDISPONIBLE",
                                {"message": "Gestion de service/CAN non raccordee ; aucune action executee"})
             else:
-                self._publier_resultats_service(self.service.traiter(demande))
+                if self.maintenance is not None and self.maintenance.en_cours and action != 'ARRET_IMMEDIAT':
+                    self._repondre(demande, 'REFUSEE', 'COMMANDE_EN_COURS')
+                    return
+                resultats = self.service.traiter(demande)
+                self._publier_resultats_service(resultats)
+                if (action == 'ARRET_IMMEDIAT' and self.maintenance is not None
+                        and any(r['phase'] == 'TERMINEE' and not r['donnees'].get('deja_traitee')
+                                for r in resultats)):
+                    self._publier_resultats_service(self.maintenance.interrompre('Arrêt demandé depuis le PC'))
             return
         self._repondre(demande, "ACCEPTEE", "DEMANDE_VALIDEE")
         try:
@@ -116,6 +133,8 @@ class SupervisionT13:
         # La progression locale ne depend jamais du Wi-Fi ni du broker.
         if self.service is not None:
             self._publier_resultats_service(self.service.actualiser())
+        if self.maintenance is not None:
+            self._publier_resultats_service(self.maintenance.actualiser())
         connecte, generation, _ = self.transport.etat
         if not connecte:
             return
@@ -132,6 +151,8 @@ class SupervisionT13:
 
     def fermer(self):
         try:
+            if self.maintenance is not None:
+                self.maintenance.interrompre('Fermeture de la borne')
             self.transport.fermer()
         finally:
             if self.service is not None:

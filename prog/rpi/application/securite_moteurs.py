@@ -30,6 +30,7 @@ class SecuriteMoteurs:
         self.pret = self.intervention = False
         self.incident = 'Référencement local requis'
         self._premier_arret = None
+        self.numero_arret = 0
         self._prochaine_lecture, self._axe = 0., 0
         self._boucle = horloge()
         self._rearmement = None
@@ -55,6 +56,7 @@ class SecuriteMoteurs:
         # Sedrick Noiseux : conserver le premier déclencheur. Les arrêts T11,
         # T12 et T13 qui suivent ne doivent pas l'effacer ni accuser l'opérateur.
         t = self.horloge()
+        self.numero_arret += 1  # invalide aussi une initialisation PC en fermeture de barrière
         premier = self._premier_arret is None
         evenement = {'a_monotone': t, 'type': 'ARRET_MOTEURS', 'raison': raison,
                      'source': source, 'premier': premier, 'emettre_arret': emettre}

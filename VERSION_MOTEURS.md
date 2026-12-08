@@ -1,5 +1,9 @@
 # Borne ESA avec moteurs CAN
 
+> **Document historique du profil d'essai avec rampe opérateur.** Pour la livraison
+> finale, utiliser [VERSION_FINALE.md](VERSION_FINALE.md). Le firmware final n'effectue
+> plus de Home au boot. La rampe est réelle et l'initialisation passe par le PC.
+
 Adaptation et intégration : **Sedrick Noiseux**, 3 décembre 2026.
 Pilotage STM32 Haut : **Javier Bolduc**. Les auteurs des modules existants sont conservés.
 

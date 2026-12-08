@@ -1,0 +1,18 @@
+{
+  "livraison": "ESA-Sedrick-2026.12.08",
+  "base_git": "dc49afb6e6322f0864fcf0b7b7baa1ad53224ece",
+  "profil_cible": "MOTEURS_REELS_RAMPE_REELLE",
+  "demarrage_pi": "accueil_client_plein_ecran_sans_menu_operateur",
+  "referencement": "confirmation_PC_fermeture_barriere_automatique_puis_referencement",
+  "rampe": {
+    "mikrobus": 1,
+    "i2c": "I2C3, 0x20",
+    "emetteur": "S0",
+    "recepteur": "P0.3",
+    "presence": "faisceau_coupe",
+    "porteuse": "PB1 AF1, TIM1_CH3N, environ 38 kHz"
+  },
+  "integration": "Sedrick Noiseux",
+  "t06_ir_feu": "William MacDonald",
+  "moteurs": "Javier Bolduc"
+}

@@ -9,8 +9,10 @@ TAILLE_MAX = 65536
 ACTIONS_SERVICE = frozenset({"METTRE_HORS_SERVICE", "REMETTRE_EN_SERVICE",
                             "ARRET_IMMEDIAT", "REINITIALISER"})
 ACTIONS_COMPTES = frozenset({"CONSULTER_SOLDE", "AJOUTER_CREDIT"})
+# Sedrick : initialisation explicite depuis le PC, barrière fermée automatiquement.
+ACTIONS_MAINTENANCE = frozenset({"INITIALISER_MOTEURS"})
 # Extension technique proposee pour un echange de resynchronisation identifie.
-ACTIONS = ACTIONS_SERVICE | ACTIONS_COMPTES | {"SYNCHRONISER"}
+ACTIONS = ACTIONS_SERVICE | ACTIONS_COMPTES | ACTIONS_MAINTENANCE | {"SYNCHRONISER"}
 PHASES = {"ACCEPTEE", "TERMINEE", "REFUSEE", "INCERTAINE"}
 
 
@@ -75,6 +77,11 @@ def valider_commande(message):
     if not isinstance(action, str) or action not in ACTIONS or type(params) is not dict:
         raise ValueError("Commande ou parametres invalides")
     attendus = {"id_uart"} if action == "CONSULTER_SOLDE" else set()
+    if action in ACTIONS_MAINTENANCE:
+        attendus = {"confirmation", "session", "autorisation"}
+        if (params.get("confirmation") is not True or not id_valide(params.get("session"))
+                or not id_valide(params.get("autorisation"))):
+            raise ValueError("Confirmation et autorisation récente de la borne requises")
     if action == "AJOUTER_CREDIT":
         attendus = {"id_uart", "montant_centimes"}
         if not message["id_commande"].startswith("t13:credit-"):

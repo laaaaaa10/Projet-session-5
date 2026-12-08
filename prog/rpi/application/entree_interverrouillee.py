@@ -2,7 +2,8 @@
 
 L'état du servo est toujours ESTIMÉ. Aucun mouvement au lancement, à l'arrêt
 T13, à la fermeture de l'application ou à la réinitialisation. Initialisation
-fermée uniquement sur demande explicite de l'opérateur dans ce banc.
+fermée automatiquement dans la séquence d'initialisation confirmée sur le PC
+(ou sur demande explicite de l'opérateur dans l'ancien profil de banc).
 """
 from threading import RLock
 import time

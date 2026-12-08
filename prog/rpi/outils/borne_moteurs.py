@@ -15,6 +15,7 @@ from application.observations_peripheriques import ObservationsIR, TABLE_IR_VALI
 from application.raccordement_service_t13 import _ServiceNotifie
 from application.retrait_moteurs import RetraitMoteurs, SupervisionMoteurs
 from application.securite_moteurs import SecuriteMoteurs, DELAI_MOUVEMENT
+from application.initialisation_moteurs_t13 import InitialisationMoteursT13
 from application.service_peripheriques import AdaptateurPeripheriques, ArbitreEntree
 from communications.can_bus import ServiceCAN
 from commun.t13.transport import TransportMQTT
@@ -37,11 +38,14 @@ class BorneMoteurs(BancPeripheriques):
         self.services.heartbeat.etat = self._etat_heartbeat
         self.profil.update(moteurs_securite='CAN_REEL_POSITION_ESTIMEE',
                            IR_rampe='REEL' if self.rampe_reelle else 'CONFIRMATIONS_OPERATEUR')
-        self.bouton_operateur.setText('Opérateur / moteurs')
-        self.bouton_arret = QPushButton('ARRÊT', self.ecran)
-        self.bouton_arret.setStyleSheet('background:#a52121;color:white;font-size:18px;font-weight:bold')
-        self.bouton_arret.clicked.connect(lambda: self.injecter('arret'))
-        self._positionner_operateur()
+        # Sedrick : la borne finale présente uniquement le parcours client.
+        # Les sécurités CAN/IR et la commande d'arrêt T13 restent actives.
+        if not self.interface_client:
+            self.bouton_operateur.setText('Opérateur / moteurs')
+            self.bouton_arret = QPushButton('ARRÊT', self.ecran)
+            self.bouton_arret.setStyleSheet('background:#a52121;color:white;font-size:18px;font-weight:bold')
+            self.bouton_arret.clicked.connect(lambda: self.injecter('arret'))
+            self._positionner_operateur()
 
     def _creer_can(self, **_):
         self.can_mixte = CanMoteurs(self.port, rampe_reelle=self.rampe_reelle)
@@ -117,6 +121,9 @@ class BorneMoteurs(BancPeripheriques):
             cible=f'{c.hote}:{c.port}/{c.prefixe}/peripheriques-sans-moteurs',
             notifier_etat=self.ecran.evenements.etat_service)
         t13.service = self.service
+        if self.rampe_reelle:
+            t13.maintenance = InitialisationMoteursT13(self.service, self.securite_moteurs,
+                                                     session=t13._session)
         self.retrait.etat_service = lambda: self.service.etat
         if self.journal_entrees is not None:
             t04.paiements.comptes.lister_comptes()
@@ -153,7 +160,7 @@ class BorneMoteurs(BancPeripheriques):
         self.afficher('BORNE AVEC MOTEURS RÉELS — ' + ('IR de rampe réel.' if self.rampe_reelle else 'rampe confirmée par opérateur.'))
         self.afficher('Arrêter la boucle cansend heartbeat et toute autre application CAN avant cet écran.')
         if self.rampe_reelle:
-            self.afficher('Fermer la barrière, attendre IR rampe libre, puis référencer. PC : Réinitialiser puis Remettre en service.')
+            self.afficher('PC → Diagnostic → Initialiser les moteurs : fermeture automatique puis référencement. Ensuite : Réinitialiser puis Remettre en service.')
             self.afficher('L’IR détecte entrée, franchissement, arrivée et départ. Retirer la voiture après le retour mécanique.')
         else:
             self.afficher('Opérateur : fermer la barrière, confirmer rampe libre, puis référencer. PC : Réinitialiser puis Remettre en service.')
@@ -193,6 +200,8 @@ class BorneMoteurs(BancPeripheriques):
                 self._positionner_operateur()
 
     def panneau_operateur(self):
+        if self.interface_client:
+            return
         if self.operateur is None:
             self.operateur = QFrame(self.ecran)
             self.operateur.setStyleSheet('QFrame {background:#101b27;border:1px solid #526078;} '

@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QGridLayout, QHBoxLayout,
     QHeaderView, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
     QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
-    QTabWidget, QVBoxLayout, QWidget,
+    QTabWidget, QVBoxLayout, QWidget, QMessageBox,
 )
 
 from rpi.modules.lecteur_nfc_rfid import numero_badge
@@ -386,6 +386,15 @@ class FenetreSupervision(QMainWindow):
 
     def _construire_diagnostic(self, config):
         page = self._page()
+        self.cadre_initialisation, interieur = panneau('Initialisation du stationnement')
+        self.etat_initialisation = etiquette('', 'secondaire', True)
+        interieur.addWidget(self.etat_initialisation)
+        self.initialiser_moteurs = QPushButton('Initialiser les moteurs')
+        self.initialiser_moteurs.setEnabled(False)
+        self.initialiser_moteurs.clicked.connect(self._initialiser_moteurs)
+        interieur.addWidget(self.initialiser_moteurs)
+        self.cadre_initialisation.hide()
+        page.addWidget(self.cadre_initialisation)
         cadre, interieur = panneau("Liaison & disponibilité")
         self.reseau = etiquette("Configuration du banc de test", "secondaire", True)
         if config is not None:
@@ -461,8 +470,17 @@ class FenetreSupervision(QMainWindow):
         etat = self._vue.get("etat") or {}
         actif = self._donnees_fraiches and not self._fermeture and not self._termine
         disponibilite = etat.get("disponibilite") or {}
-        for bouton in self.commandes_service.values():
-            bouton.setEnabled(actif and disponibilite.get("service", False))
+        maintenance = etat.get('maintenance') or {}
+        for action, bouton in self.commandes_service.items():
+            bouton.setEnabled(actif and disponibilite.get("service", False)
+                              and (action == 'ARRET_IMMEDIAT' or not maintenance.get('en_cours')))
+        if hasattr(self, 'initialiser_moteurs'):
+            self.cadre_initialisation.setVisible(maintenance.get('disponible') is True)
+            attente = any(d['demande']['commande'] == 'INITIALISER_MOTEURS' and not d['termine']
+                          for d in self._vue['demandes'])
+            self.initialiser_moteurs.setEnabled(actif and maintenance.get('autorisee') is True and not attente)
+            self.etat_initialisation.setText(maintenance.get('message', '') + '\n' +
+                                             maintenance.get('obstacle', ''))
         if not hasattr(self, "consulter"):
             return
         identifiant, erreur = self._carte_saisie()
@@ -500,6 +518,30 @@ class FenetreSupervision(QMainWindow):
         if self.commandes_service[action].isEnabled():
             self._message("Demande envoyée · " + ACTIONS[action] + ". Le résultat apparaît dans Activité.", "bleu")
             self.pont.requete.emit(action, {})
+
+    def _initialiser_moteurs(self):
+        if not self.initialiser_moteurs.isEnabled():
+            return
+        session = (self._vue.get('etat') or {}).get('session')
+        choix = QMessageBox.question(self, 'Initialiser les moteurs',
+            'Confirmer : fourche vide, rotation alignée à 0, rampe et trajet dégagés.\n\n'
+            'La borne fermera automatiquement la barrière, puis référencera les moteurs.\n'
+            'La mécanique peut bouger. Lancer cette initialisation ?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        # Le dialogue laisse circuler les états MQTT : revalider après le clic.
+        etat = self._vue.get('etat') or {}
+        m = etat.get('maintenance') or {}
+        if choix != QMessageBox.StandardButton.Yes:
+            return
+        if (not self.initialiser_moteurs.isEnabled() or not self._donnees_fraiches
+                or etat.get('session') != session or m.get('session') != session):
+            self._message('État de la borne modifié : vérifier puis confirmer de nouveau.', 'orange')
+            return
+        self.initialiser_moteurs.setEnabled(False)
+        self.pont.requete.emit('INITIALISER_MOTEURS', {
+            'confirmation': True, 'session': session, 'autorisation': m['autorisation']})
+        self._message('Initialisation demandée. Suivre sa progression dans Diagnostic et Activité.', 'bleu')
 
     def _message(self, texte, couleur):
         self.message.setText(texte)

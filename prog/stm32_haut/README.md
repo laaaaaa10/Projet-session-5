@@ -1,6 +1,10 @@
-# STM32 HAUT : notes
+# STM32 HAUT : intégration finale
 
-Pas encore testé sur la carte : les commandes de parking_high, l'arrêt, le CAN (parking_high_can.c) et le code de William sur cette carte.
+Notes moteurs : Javier Bolduc. T06/T07 : William MacDonald. Intégration finale :
+Sedrick Noiseux, 8 décembre 2026. L'IR MB1 a été flashé et validé par Sedrick
+(états 0x311 valides et transitions 0x310). Les tests exécutés et leurs limites
+sont dans [VALIDATION_FINALE.md](../../VALIDATION_FINALE.md).
+Pour l'installation : [VERSION_FINALE.md](../../VERSION_FINALE.md).
 
 ## Mots et numéros (les mêmes que l'équipe)
 - Niveau 0 = entrée, niveau 1 = sortie + places 1 à 7, niveau 2 = places 8 à 14.
@@ -15,12 +19,14 @@ CanEsa_Init(&hcan1, false);                                    // code de Willia
 T07_Init(T07_ConfigDuNoeud(), &hspi1, CanEsa_Envoyer);
 Noeud_Init(HAL_GetTick());
 ParkingHighCan_Init();                                         // T08 à T10 par CAN (après Noeud_Init)
-ParkingHigh_Home();                                            // mise sous tension : Home automatique
-// dans while(1) : Noeud_Tache, T07_Tache, CanEsa_Tache, ParkingHigh_Process, ParkingHighCan_Task, puis le bouton bleu
+// Aucun ParkingHigh_Home() au démarrage : initialisation confirmée depuis le PC.
+// T06 : PCB-04 MB1/I2C3, S0, P0.3, porteuse PB1/TIM1_CH3N indépendante de TIM3.
+// dans while(1) : Noeud_Tache, T06R_Tache, T06F_Tache, T07_Tache,
+// CanEsa_Tache, ParkingHigh_Process, ParkingHighCan_Task, puis le bouton bleu
 ```
 - Rien n'est bloquant : `ParkingHigh_Process()` fait avancer le mouvement en cours à chaque tour de boucle. La boucle ne doit jamais attendre (pas de HAL_Delay, pas de while d'attente), sinon les moteurs pas-à-pas font des pas en trop et le heartbeat de William s'arrête.
 - Qui fait quoi : l'ordre des étapes d'un dépôt = T11 (Edwin, modules/depot.py + modules/entree.py sur le Pi) ; d'un retrait = T12 (Sedrick, modules/retrait.py) ; ils envoient une commande CAN à la fois. Comment chaque étape bouge les moteurs (capteurs, hauteurs, pas, vitesses, bras, arrêt, Home) = T08 / T09 / T10 = ce code (parking_high.c), exécuté à chaque commande reçue. Les séquences de banc (PrepareStore / Store / Retrieve) sont retirées : leur ordre, validé au banc, est maintenant celui de T11 et T12 (3 déc.).
-- Mise sous tension : Home automatique (bras rétracté, position 0, niveau 0 = capteur du bas + 250) : l'état de départ exigé par T11 et T12, rien à appuyer. Les moteurs bougent tout seuls au démarrage : fourche vide, mains hors du trajet, plateau aligné à la main sur la position 0 (sinon Home le croit à 0).
+- Mise sous tension : aucun Home automatique dans l'intégration finale. Le PC demande confirmation (fourche vide, trajet libre, plateau aligné à 0). Le Pi ferme la barrière si l'IR indique libre, puis émet 0x050.
 - Bouton bleu B1 (main.c, USER CODE 3) : `ParkingHigh_Home()`, seulement après un arrêt d'urgence (ou redémarrer la carte, ou 0x050 du Pi). Ignoré pendant un mouvement.
 - Essai sans l'application complète : `prog/rpi/essais/essai_depot.py` (Edwin) fait un vrai dépôt T11 sur can0 (IR simulé par une case à cocher).
 
@@ -32,7 +38,7 @@ Toutes retournent tout de suite : 0 = acceptée, sinon un code de refus. Une seu
 | `ParkingHigh_GoToLevel(n)` | ÉLÉVATION DEPLACER (0x100, action 1) | Bras rétracté exigé. Avec une voiture : au-dessus du plancher (capteur dépassé + 1 tour ; si on arrive d'en haut, descend d'abord jusqu'au capteur). Vide : 3 tours sous le capteur. Niveau 0 : descend jusqu'au capteur du bas, puis remonte de 250 demi-pas (toujours : c'est la hauteur de déploiement à l'entrée). |
 | `ParkingHigh_Lift()` | ÉLÉVATION SOULEVER (action 3) | Ramassage : monte jusqu'au capteur du niveau, le dépasse, puis 3 tours. Au niveau 0 (entrée) : monte de 5 tours, pour que la voiture quitte la rampe avant de rétracter. Ensuite : « voiture sur la fourche ». |
 | `ParkingHigh_Lower()` | ÉLÉVATION ABAISSER (action 4) | Dépose : descend jusqu'au capteur, le dépasse, puis 5 tours (la voiture est posée et le plateau est loin du capteur avant de tourner). Ensuite : fourche vide. |
-| `ParkingHigh_GoToPosition(p)` | ROTATION DEPLACER (0x110, action 1) | Bras rétracté exigé. Position 0 à 7 en ligne droite, 51 pas par position. |
+| `ParkingHigh_GoToPosition(p)` | ROTATION DEPLACER (0x110, action 1) | Bras rétracté exigé. Position 0 à 7 en ligne droite ; impulsions par position définies dans `plan_rotation`. |
 | `ParkingHigh_Extend()` / `ParkingHigh_Retract()` | BRAS DEPLOYER / RETRACTER (0x120, actions 1 / 2) | 4500 ms à 80 %. |
 | `ParkingHigh_Stop()` | ARRET (action 0) et arrêts 0x001 à 0x004 | Voir « Arrêt ». |
 | `ParkingHigh_Home()` | RÉARMEMENT 0x050 (si pas référencé) | Rétracte le bras, position 0, niveau 0 (capteur du bas + 250 demi-pas) ; réarme après un arrêt. |
@@ -65,13 +71,13 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 - Avant le réarmement : regarder la fourche. Home rétracte le bras tout de suite : une voiture à moitié soulevée doit être enlevée à la main avant.
 - Perte du RPi (heartbeat 0x040 absent 1,5 s, `Noeud_RpiEnLigne()` de William) PENDANT un mouvement : arrêt, puis 0x001 [4, 7, 1] et 0x010 [7, 1, 2, 0] une seule fois, comme la Borne (0x003 / 0x012) ; réarmement obligatoire. Au repos : rien ne change, la carte reste référencée (redémarrer l'application du Pi ne demande pas de nouveau Home).
 - Boîtes d'émission CAN pleines : les réponses attendent dans une file de 8 et partent dans l'ordre au tour suivant.
-- Démarrage : Home automatique (voir plus haut). 0x050 du Pi (bouton « Référencer les moteurs » de Sedrick) : déjà référencé -> accepté, rien ne bouge ; après un arrêt -> Home.
+- Démarrage : pas de Home automatique. 0x050 du Pi (initialisation confirmée depuis le PC) : déjà référencé -> accepté, rien ne bouge ; après un arrêt -> Home.
 - Pas de réponse finale pour le Home du réarmement : lire 0x200 (référence 2 = fini).
 - Essayé sur PC avec les vrais T11 (depot.py) et T12 (retrait.py) contre parking_high.c + parking_high_can.c et le monde simulé : dépôts places 1, 10, 14 et retrait place 10 complets, trames exactes, arrêts, réarmement, perte du RPi, boîtes pleines.
 
 ## Plateau et ascenseur
-- Vitesse du plateau : `ROTATION_STEP_HZ = 30` impulsions STEP/s, en haut de `parking_high.c` (réglage de Sedrick Noiseux, 3 déc. 2026 ; auparavant 60). Une position de 51 pas prend environ 1,7 s ; le trajet maximal 0 -> 7 prend environ 11,9 s. Réglage à valider sur la maquette, à vide puis en charge.
-- Les autres valeurs sont écrites directement dans les appels : vitesses (334 Hz ascenseur avec rampe, 80 % bras) dans `run_phase`, pas et durées (400 = 1 tour, 1200 = 3 tours, 2000 = 5 tours, 51 par position, 4500 ms) dans les appels `add_phase` / `plan_above`, timeout des capteurs (120000 ms) dans `run_phase`.
+- Les sources de base dc49afb6 contiennent `ROTATION_STEP_HZ = 80U` et `204U` impulsions par position dans `plan_rotation`. L'installateur final ne remplace pas `parking_high.c` ni `stepper_motor.c` : les valeurs locales de Sedrick restent prioritaires. Ne pas reprendre les anciennes valeurs 30/51 du compte rendu comme calibration du montage actuel.
+- Les autres valeurs sont écrites directement dans les appels : vitesses (334 Hz ascenseur avec rampe, 80 % bras) dans `run_phase`, pas et durées (400 = 1 tour, 1200 = 3 tours, 2000 = 5 tours, 204 par position dans cette base, 4500 ms) dans les appels `add_phase` / `plan_above`, timeout des capteurs (120000 ms) dans `run_phase`.
 - Ascenseur en demi-pas, `STEPPER_ANTIHORAIRE` = monte. 3 tours = 1200 demi-pas (moteur 1,8°).
 - Plateau : vitesse constante du début à la fin (`Stepper_MoveConstant`, sans rampe). Le comptage des impulsions STEP ne mesure pas la position physique : une perte de pas peut décaler le plateau sans défaut CAN. Après un décalage, arrêter la machine, enlever la voiture et réaligner le plateau sur 0 avant le redémarrage et le référencement. Minimum environ 16 Hz (limite logicielle du pilote à 65536 ticks par période, horloge à 1 MHz).
 - Plateau (le bras tourne avec) : `STEPPER_ANTIHORAIRE` = 0 -> 1 -> 7, `STEPPER_HORAIRE` = retour. Jamais de passage direct 7 <-> 0, jamais un tour complet (fils du bras). Avant la mise sous tension : plateau aligné à la main sur la position 0.
@@ -85,7 +91,7 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 - Ajouté pour lui (.ioc à jour) : CAN1 sur PD0 / PD1 (500 kbit/s, interruption RX0) ; PE0 = LED_OE, sortie haute (active le translateur du PCB-11) ; PE3 à l'état haut (accéléromètre de la Discovery désélectionné, comme sur sa carte) ; étiquettes LED_VERTE / LED_ORANGE / LED_ROUGE / LED_BLEUE sur PD12 à PD15 (ses noms). SPI1 était déjà réglé comme chez lui (1,3 MHz). Pas de DMA : son pilote envoie alors en bloquant (moins de 1 ms).
 - DEL de la Discovery : LED_BLEUE (PD15) = RPi en ligne. LED_VERTE (PD12) = IN1 du bras en PWM : le clignotement du heartbeat n'y change rien. Ne rien brancher sur P13 pin 3 (PD15).
 - Son code tourne pendant les mouvements (plus rien de bloquant) : heartbeat 0x041 toujours envoyé.
-- Pas encore fait par William : le détecteur IR d'entrée (0x310 / 0x311, PCB-09 sur la ClickBoard du MikroBus 2) ; ses notes du 26 nov. le listent « reste ». Le feu rouge/vert de l'entrée (A4, PCB-09) : personne pour l'instant. Les IR des 14 places sont sur le STM32 BAS.
+- IR de rampe et feu intégrés : PCB-09 via PCB-04 au **MikroBus 1**, S0/P0.3, feu vert P0.1 et rouge P0.2 actifs à zéro. I2C3 PA8/PC9, porteuse PB1 AF1/TIM1_CH3N. Le MikroBus 2 reste utilisé par les capteurs d'étage. Les IR des 14 places sont sur le STM32 BAS. Voir [raccordement rampe](../rpi/INTEGRATION_RAMPE_REELLE.md).
 
 ## Branchements
 | Élément | Signal | Broche STM32 | Connecteur PCB-12 | Côté carte |
@@ -108,15 +114,14 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 
 | Jeu | STEP | DIR | Note |
 |---|---|---|---|
-| 0 | PB14 | PC8 | en panne, ne pas utiliser |
+| 0 | PB14 | PC8 | inutilisé ; signalé en panne sur l'ancienne carte de banc |
 | 1 | PB0 (TIM3 CH3) | PC4 | hauteur : P11 pin 4 / pin 1 |
 | 2 | PA2 (TIM5 CH3) | PB7 | rotation : STEP sur P11 pin 2, DIR sur P9 pin 2, en direct |
 
-- P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Broches mortes connues : PB1, PD2, PB14, PC8, PB5 (soupçonnée). Autres broches libres : P9 = PC11 / PA15 (pins 3 et 4), P13 pin 4 = PD14, à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
+- P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Sur une ancienne carte de banc, PB1, PD2, PB14, PC8 et PB5 avaient été signalées défectueuses : ce constat ne vaut pas pour toutes les cartes. PB1 fonctionne pour la rampe sur le Haut utilisé et testé par Sedrick. Autres broches libres : P9 = PC11 / PA15 (pins 3 et 4), P13 pin 4 = PD14, à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
 - Nombre de pas exact : chaque impulsion de STEP est comptée en interruption (fin d'impulsion, TIM3 = hauteur, TIM5 = rotation) et le moteur s'arrête pile au bon nombre, quelle que soit la vitesse de la boucle. `TIM3_IRQHandler`, `TIM5_IRQHandler` et `TIM8_BRK_TIM12_IRQHandler` sont dans stepper_motor.c : ne pas activer ces interruptions dans CubeMX (doublon à la compilation). Secours : si l'interruption ne venait jamais, le mouvement s'arrête au temps prévu + 1 s.
 - Rampe : `STEPPER_START_HZ` (60) et `STEPPER_RAMP_MS` (800), en haut du .c. Si un moteur cale : baisser la fréquence demandée ou `STEPPER_START_HZ`, ou allonger `STEPPER_RAMP_MS`.
-- Drive PCB-01 : pas de potentiomètre de courant (Vref fixe, le courant est fixé par le moteur, environ 0,35 A). Les interrupteurs S1 (MODE0 à MODE2) choisissent le micropas ; le code ne peut pas le changer. Comme le courant est limité par le moteur (pas par le drive), en demi-pas un pas sur deux n'a qu'une bobine alimentée : c'est le pas le plus faible. En pas entier (S1 tout ouvert), les deux bobines sont toujours alimentées : environ 40 % de force en plus sur ce pas faible. Il faut alors diviser par 2 les pas (400 -> 200 par tour) et les Hz (même vitesse) ; 51 par position ne se divise pas par 2 : remesurer (25 ou 26).
-- Un moteur qui manque de force : regarder la DEL D1 du PCB-01 (protection de surintensité) et la tension d'alimentation sous charge.
+- Les drives ont été remplacées sur le montage de Sedrick. Leur référence et leurs réglages matériels ne sont pas identifiés par ce logiciel. Garder le mode de pas et les calibrations actuellement validés ; cette livraison ne règle pas le courant et ne change pas les impulsions moteur.
 
 ## Moteur DC du bras (drive_motor.c) : module L298N, canal A
 - Cavalier ENA EN PLACE (ENA = 5 V en permanence). Vitesse et sens par PWM sur IN1 ou IN2 (l'autre à 0), 10 kHz. IN1 = IN2 = 0 : frein. DRIVEMOTOR_HORAIRE = PWM sur IN1, DRIVEMOTOR_ANTIHORAIRE = PWM sur IN2.
@@ -128,10 +133,10 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 ## Capteurs de niveau
 ClickBoard TCA6416A, 3 capteurs inductifs : `INDUCTIVE_PIN_1` à `3` = 7, 6, 5 pour les niveaux 0 (bas) à 2, niveau actif 0 (inductive_sensor.h).
 
-## Pas encore fait
+## Limites et raccordement final
 - Heartbeat 0x041 : noeud.c de William envoie toujours « prêt » (1), même en mouvement ou arrêté. T11 / T12 l'acceptent, mais l'état réel (2 occupé, 3 arrêt verrouillé) demande un crochet dans son noeud.c : à lui demander.
-- Hauteur à l'arrivée à un niveau et ordre à l'entrée : à valider avec Edwin et Sedrick (le code suit ta spec).
+- Les hauteurs, vitesses et durées correspondent aux calibrations du montage ; l'applicateur de livraison préserve les ajustements locaux.
 - Référence avec les fins de course (ESA-09, TI-02) : pas de capteur de rotation branché.
-- T12 dans l'application du Pi : `creer_module_t12` (application/integration_t12.py) renvoie encore « Retrait indisponible » ; seuls les bancs de Sedrick lancent T12, maintenant avec `ordre_sortie="elevation_rotation"` (ton ordre). Le raccordement final (T04 / T06 / T13) reste à Sedrick : y garder cet ordre.
-- T11 dans l'application : démarre seulement quand le détecteur IR d'entrée (sur ce STM32 : 0x302 -> 0x311, 0x310) voit passer la voiture (modules/entree.py d'Edwin). Pas encore écrit sur le HAUT (William l'avait dans sa liste « reste ») : sans lui, l'entrée est refusée (« détecteur IR d'entrée indisponible »).
-- Tester sur la carte ; mesurer le temps réel du bras ; chronométrer niveau 0 -> 2 (moins de 30 s demandé par T11 / T12).
+- La livraison finale démarre explicitement le profil intégré `BorneMoteurs` de Sedrick. Il raccorde T04/T06/T11/T12/T13 avec `ordre_sortie="elevation_rotation"`. Les anciens points d'entrée génériques ne sont pas ceux du lanceur final.
+- T11 et T12 utilisent désormais le détecteur IR du Haut (0x302 -> 0x311, transitions 0x310). Une resynchronisation 0x311 ne fabrique pas un passage ; l'IR invalide continue de verrouiller le Pi.
+- Le profil intégré utilise un délai de mouvement de 90 s et un délai de référencement de 180 s. Ces délais ne remplacent pas une confirmation de fin CAN.

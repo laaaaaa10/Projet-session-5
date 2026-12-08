@@ -79,9 +79,10 @@ class BancPeripheriques(BancEcran):
     def __init__(self, dossier, *, configuration, port=None, places_reelles=True,
                  rampe_reelle=False, barriere_reelle=True, radar_reel=True,
                  options_radar=None, fabrique_barriere=None, duree_mouvement=0.6,
-                 dossier_donnees=None, **options):
+                 dossier_donnees=None, interface_client=False, **options):
         # Adaptation et intégration : Sedrick Noiseux — version durable, 2026-12-03.
         self.persistant = dossier_donnees is not None
+        self.interface_client = interface_client
         self.journal_entrees = JournalEntrees(dossier_donnees) if self.persistant else None
         self.incidents_reprise = []
         self.configuration = configuration
@@ -129,12 +130,13 @@ class BancPeripheriques(BancEcran):
             self.filtre = _FiltreTouches(self)
             QApplication.instance().installEventFilter(self.filtre)
             self.ecran.evenements.etat_service(False, 'HORS_SERVICE')
-            self.raccourci_operateur = QShortcut(QKeySequence('F12'), self.ecran, activated=self.panneau_operateur)
             self.operateur = None
-            self.bouton_operateur = QPushButton('Opérateur / simulation', self.ecran)
-            self.bouton_operateur.setStyleSheet('font-size: 14px; padding: 4px;')
-            self.bouton_operateur.clicked.connect(self.panneau_operateur)
-            self._positionner_operateur()
+            if not self.interface_client:
+                self.raccourci_operateur = QShortcut(QKeySequence('F12'), self.ecran, activated=self.panneau_operateur)
+                self.bouton_operateur = QPushButton('Opérateur / simulation', self.ecran)
+                self.bouton_operateur.setStyleSheet('font-size: 14px; padding: 4px;')
+                self.bouton_operateur.clicked.connect(self.panneau_operateur)
+                self._positionner_operateur()
         except BaseException:
             if hasattr(self, 'patches'):
                 self.patches.close()
@@ -382,6 +384,8 @@ class BancPeripheriques(BancEcran):
         self.services.demarrer()
 
     def panneau_operateur(self):
+        if self.interface_client:
+            return
         if self.operateur is None:
             # Sedrick Noiseux : panneau dans la fenêtre principale, accessible au
             # tactile même en plein écran (ne passe plus derrière l'application).
@@ -448,10 +452,16 @@ def main(argv=None, *, moteurs_reels=False):
     parser.add_argument('--barriere-simulee', action='store_true')
     parser.add_argument('--fenetre', action='store_true')
     parser.add_argument('--operateur', action='store_true', help='ouvrir le panneau de banc (aussi F12)')
+    parser.add_argument('--interface-client', action='store_true',
+                        help='écran final sans menu opérateur ni bouton d’arrêt superposé')
     parser.add_argument('--dossier', type=Path)
     parser.add_argument('--persistant', action='store_true', help='conserver les données entre démarrages')
     parser.add_argument('--donnees', type=Path, help='stockage durable (avec --persistant)')
     args, autres = parser.parse_known_args(argv)
+    if args.interface_client and (not moteurs_reels or args.rampe != 'reelle' or not args.persistant):
+        parser.error('--interface-client exige moteurs réels, --rampe reelle et --persistant')
+    if args.interface_client and args.operateur:
+        parser.error('Le panneau Opérateur est absent de l’interface client')
     if moteurs_reels and (args.places_simulees or args.barriere_simulee or args.rfid_simule):
         parser.error('Profil moteurs : places, barrière et RFID réels requis')
     if args.donnees and not args.persistant:
@@ -471,13 +481,15 @@ def main(argv=None, *, moteurs_reels=False):
         classe = BorneMoteurs
     banc = classe(dossier, configuration=configuration, dossier_donnees=donnees,
         rfid_reel=not args.rfid_simule, options_lecteur=lecteur,
+        interface_client=args.interface_client,
         places_reelles=not args.places_simulees, rampe_reelle=args.rampe == 'reelle',
         barriere_reelle=not args.barriere_simulee, radar_reel=args.radar == 'reel',
         afficher=lambda t: print(t, flush=True))
     def terminal():
         for ligne in sys.stdin:
             banc.injecter(ligne)
-    Thread(target=terminal, daemon=True, name='injections-peripheriques').start()
+    if not args.interface_client:
+        Thread(target=terminal, daemon=True, name='injections-peripheriques').start()
     precedents = {s: signal.signal(s, lambda *_: banc.ecran.close())
                   for s in (signal.SIGINT, signal.SIGTERM)}
     try:

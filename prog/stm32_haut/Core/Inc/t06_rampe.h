@@ -7,9 +7,11 @@
  * T06 — Détecteur IR commun de la rampe (entrée et sortie), STM32 HAUT
  * (Protocole CAN v1.6, section 6 ; document maître : « STM32 Haut — rampe »).
  *
- * Matériel : PCB-09 (Rampe) reliée à la ClickBoard PCB-04 du MikroBus 2 du HAUT
- * (I2C1, PWM TIM2 CH2 / PA1), la même ClickBoard que les capteurs inductifs d'étage
- * (P0.5 à P0.7, parking_high.c). Bornier J1 de la PCB-09 :
+ * Montage confirme par Sedrick le 8 dec. 2026 : PCB-09 (Rampe) reliee a la
+ * ClickBoard PCB-04 du MikroBus 1 du HAUT (I2C3 PA8/PC9, porteuse PB1).
+ * Integration : TIM1 CH3N / AF1 sur PB1, independant du TIM3 de l'elevation.
+ * Les capteurs inductifs d'etage restent sur la PCB-04 du MikroBus 2 / I2C1.
+ * Bornier J1 de la PCB-09 :
  *   1 P3V3   ← V_3V3 de la PCB-04
  *   2 IR_PWM ← sortie S<T06R_CANAL_EMETTEUR> du TMUX1308 (connecteur J2 de la PCB-04) :
  *              porteuse 38 kHz vers la DEL IR D1 (IR928-6C-F) par le transistor Q1
@@ -87,7 +89,7 @@ typedef struct
     uint32_t trames_non_envoyees;
 } T06R_Stats;
 
-/* carte : PCB-04 du MikroBus 2 (T06_Pcb04_Interface). Éteint l'émetteur. */
+/* carte : PCB-04 du MikroBus 1 (T06_Pcb04_Interface). Éteint l'émetteur. */
 bool T06R_Init(const T06_Carte *carte, T06_EnvoyerTrame envoyer, uint32_t maintenant_ms);
 
 /* À appeler dans la boucle principale (non bloquant : au plus un court accès I2C). */

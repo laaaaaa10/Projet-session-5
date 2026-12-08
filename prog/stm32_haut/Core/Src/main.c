@@ -22,6 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "porteuse_rampe.h"
 #include "t06_pcb04.h"
 #include "t06_rampe.h"
 #include "t06_feu.h"
@@ -67,9 +68,10 @@ TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim12;
 
 /* USER CODE BEGIN PV */
+static I2C_HandleTypeDef hi2c3;
 /* Integration rampe : Sedrick Noiseux, 2026-12-07.
- * T06 de William MacDonald, partage I2C1 avec les capteurs de Javier.
- * P0.1/P0.2 : feu ; P0.3 : IR ; P0.5..7 restent les entrees d'etage. */
+ * Correction MB1 du 2026-12-08 : T06 de William sur I2C3.
+ * P0.1/P0.2 : feu ; P0.3 : IR. Capteurs d'etage sur I2C1, autre PCB-04. */
 static T06_Pcb04 s_rampe_pcb04;
 static T06_Carte s_rampe_carte;
 /* USER CODE END PV */
@@ -86,6 +88,7 @@ static void MX_TIM3_Init(void);
 static void MX_TIM12_Init(void);
 
 /* USER CODE BEGIN PFP */
+static void MX_I2C3_Init(void);
 
 /* USER CODE END PFP */
 
@@ -132,8 +135,12 @@ int main(void)
   MX_TIM12_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
-  /* Liberer/configurer le bus AVANT l'initialisation des capteurs d'etage. */
-  (void)T06_Pcb04_Init(&s_rampe_pcb04, &hi2c1, &htim2, TIM_CHANNEL_2);
+  /* MB1 confirme par le scan de Sedrick : S0/P0.3, faisceau coupe.
+   * Porteuse sur TIM1/PB1 : independante du timer TIM3 de l'elevation. */
+  MX_I2C3_Init();
+  if (!PorteuseRampe_Init()) Error_Handler();
+  (void)T06_Pcb04_Init(&s_rampe_pcb04, &hi2c3, PorteuseRampe_Timer(), PORTEUSE_RAMPE_CANAL);
+  if (!PorteuseRampe_Demarrer()) Error_Handler();
   s_rampe_carte = T06_Pcb04_Interface(&s_rampe_pcb04);
   (void)T06_Pcb04_DefinirSorties(&s_rampe_pcb04, T06F_MASQUE_SORTIES, T06F_NIVEAUX_ETEINTS);
   ParkingHigh_Init(&hi2c1);
@@ -144,7 +151,8 @@ int main(void)
   (void)T06R_Init(&s_rampe_carte, CanEsa_Envoyer, HAL_GetTick());
   (void)T06F_Init(T06_Pcb04_EcrireSorties, &s_rampe_pcb04, HAL_GetTick());
   ParkingHighCan_Init();                                          /* T08 à T10 par CAN : commandes 0x100 / 0x110 / 0x120, arrêts, réarmement */
-  (void)ParkingHigh_Home();                                       /* mise sous tension : bras rétracté, position 0, niveau 0 (départ de T11 / T12) */
+  /* Sedrick : aucun mouvement automatique au demarrage. Referencement
+   * uniquement sur demande operateur (CAN 0x050 ou bouton bleu). */
   uint8_t button_before = 0U;
   /* USER CODE END 2 */
 
@@ -643,6 +651,20 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/* I2C3 du MikroBus 1 : configuration du banc de William (ef8fb6c). */
+static void MX_I2C3_Init(void)
+{
+  hi2c3.Instance = I2C3;
+  hi2c3.Init.ClockSpeed = 100000;
+  hi2c3.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c3.Init.OwnAddress1 = 0;
+  hi2c3.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c3.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c3.Init.OwnAddress2 = 0;
+  hi2c3.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c3.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c3) != HAL_OK) Error_Handler();
+}
 
 /* USER CODE END 4 */
 

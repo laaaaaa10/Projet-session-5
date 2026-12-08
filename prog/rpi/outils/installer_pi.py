@@ -77,6 +77,8 @@ def importer_session(source, destination):
 def copier_version(source, base):
     """Version immuable du logiciel ; aucun fichier actif n'est embarqué."""
     fichiers = [source / n for n in ('esa', 'esa-pi', 'esa-borne', 'esa-borne-moteurs')]
+    if (source / 'VERSION_FINALE.json').is_file():
+        fichiers.append(source / 'VERSION_FINALE.json')
     for sous in ('rpi', 'pc', 'commun'):
         fichiers += [p for p in (source / 'prog' / sous).rglob('*') if p.is_file()
                      and not any(n in p.relative_to(source).parts for n in ('__pycache__', '.venv', 'actives'))
@@ -115,6 +117,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--importer-session', type=Path, help='dossier explicite d’un banc fermé')
     parser.add_argument('--sans-systeme', action='store_true', help='session seulement ; ni sudo, ni CAN, ni auto-login')
+    parser.add_argument('--accueil', action='store_true',
+                        help='ouvrir l’accueil au démarrage ; panneau Opérateur accessible par son bouton')
+    parser.add_argument('--interface-client', action='store_true',
+                        help='borne finale sans les contrôles opérateur sur l’écran client')
     profil = parser.add_mutually_exclusive_group()
     profil.add_argument('--moteurs-reels', dest='moteurs_reels', action='store_true', default=None)
     profil.add_argument('--sans-moteurs', dest='moteurs_reels', action='store_false')
@@ -135,6 +141,8 @@ def main(argv=None):
         parser.error('--rampe reelle nécessite --moteurs-reels')
     if args.rampe is None:
         args.rampe = 'reelle' if args.moteurs_reels and '--rampe reelle' in ancien_texte else 'operateur'
+    if args.interface_client and (not args.moteurs_reels or args.rampe != 'reelle'):
+        parser.error('--interface-client exige --moteurs-reels --rampe reelle')
     if not runtime.is_dir():
         parser.error('Session utilisateur absente')
     with (runtime / 'esa-pi-integration.lock').open('a') as verrou:
@@ -189,14 +197,16 @@ def main(argv=None):
         lanceur = base / 'demarrer-borne.sh'
         executable = 'esa-borne-moteurs' if args.moteurs_reels else 'esa-borne'
         option_rampe = ' --rampe reelle' if args.moteurs_reels and args.rampe == 'reelle' else ''
+        option_interface = ' --interface-client' if args.interface_client else ''
         ecrire_propre(lanceur, f'#!/bin/sh\n{MARQUE}\nexport ESA_PYTHON="{python}"\n'
-                      f'exec "{courant}/{executable}"{option_rampe} "$@"\n', MARQUE)
+                      f'exec "{courant}/{executable}"{option_rampe}{option_interface} "$@"\n', MARQUE)
         lanceur.chmod(0o755)
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from outils.lancer_borne import MARQUE as MARQUE_BUREAU, DEFAUTS
         nom_profil = 'moteurs réels' if args.moteurs_reels else 'sans moteurs'
+        ouverture = '' if args.accueil or args.interface_client else ' --operateur'
         desktop = (f'[Desktop Entry]\nType=Application\nName=ESA — {nom_profil}\n'
-                   f'Exec="{lanceur}" --session --operateur\nTerminal=false\n{MARQUE_BUREAU}\n')
+                   f'Exec="{lanceur}" --session{ouverture}\nTerminal=false\n{MARQUE_BUREAU}\n')
         mqtt = config / 'esa/pi-mqtt.json'
         mqtt.parent.mkdir(parents=True, exist_ok=True)
         if not mqtt.exists():
@@ -238,8 +248,11 @@ def main(argv=None):
                 subprocess.run(['sudo', 'raspi-config', 'nonint', 'do_boot_behaviour', 'B4'], check=True)
         print(f'Application installée : {version}')
         print(f'Comptes et stationnements : {base / "borne-sans-moteurs"}')
-        print('MQTT conservé. Moteurs réels : référencement local obligatoire, rampe ' + args.rampe + '.'
-              if args.moteurs_reels else 'MQTT conservé. Démarrage hors service, barrière réelle, moteurs et IR de rampe simulés.')
+        if args.interface_client:
+            print('Écran client final. PC → Diagnostic → Initialiser les moteurs : fermeture automatique puis référencement.')
+        else:
+            print('MQTT conservé. Moteurs réels : référencement local obligatoire, rampe ' + args.rampe + '.'
+                  if args.moteurs_reels else 'MQTT conservé. Démarrage hors service, barrière réelle, moteurs et IR de rampe simulés.')
         print('Prêt pour la prochaine session.' if args.sans_systeme else
               'Prêt pour le prochain démarrage. Quand la borne est libre : sudo reboot')
         return 0
