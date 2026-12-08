@@ -101,6 +101,7 @@ class GestionRetrait:
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
         self._absence_place_observee = self._prise_terminee = False
+        self._absence_sortie_observee = False
         self._limite_place = self._limite_sortie = None
         self.etape, self.derniere_erreur = EtapeRetrait.INACTIF, ""
         self.autoriser_nouvelles(False)
@@ -164,6 +165,7 @@ class GestionRetrait:
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
         self._absence_place_observee = self._prise_terminee = False
+        self._absence_sortie_observee = False
         self._limite_place = self._limite_sortie = None
         self._niveau = self._angle = self._bras = None
         self.derniere_erreur = ""
@@ -479,8 +481,13 @@ class GestionRetrait:
                     if changement and self._sortie_ouverte:
                         if present:
                             self.arrivee_sortie = True
+                            self._absence_sortie_observee = False
                         elif self.arrivee_sortie:
-                            self.depart_confirme = True
+                            # Sedrick Noiseux : pendant la dépose sur la rampe,
+                            # présent/absent/présent ne prouve pas un départ.
+                            # Ne confirmer qu'après le retour mécanique, avec
+                            # une absence encore actuelle après tout le lot CAN.
+                            self._absence_sortie_observee = True
             self._compteurs[groupe] = compteur
             self.lecture_ir.accepter(ident, ordre, recu_a)
             if self._en_progression:
@@ -519,6 +526,12 @@ class GestionRetrait:
             return
         if not self._commandes:
             self.etape = EtapeRetrait.ATTENTE_MANUEL if self.arrivee_sortie else EtapeRetrait.ATTENTE_SORTIE
+            if (self.arrivee_sortie and self._absence_sortie_observee
+                    and self.sortie is False
+                    and self._sortie_observee_a is not None
+                    and 0 <= self.horloge() - self._sortie_observee_a <= self.delai_surveillance
+                    and (self._niveau, self._angle, self._bras) == (0, 0, 1)):
+                self.depart_confirme = True
             if self.arrivee_sortie and self.depart_confirme:
                 self._cloturer()
             else:
@@ -584,6 +597,7 @@ class GestionRetrait:
                                   "depart_confirme": self.depart_confirme, "erreur": self.derniere_erreur,
                                   "absence_place_observee": self._absence_place_observee,
                                   "prise_terminee": self._prise_terminee,
+                                  "absence_sortie_observee": self._absence_sortie_observee,
                                   "sequence": None if self._cmd is None else self._cmd.sequence})
             with self.db:
                 self.db.execute("UPDATE retraits SET etape=?, details=? WHERE id=?",

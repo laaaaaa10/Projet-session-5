@@ -15,6 +15,7 @@
 Stepper_HandleTypeDef stepper_height, stepper_rotation;
 static uint32_t tick;
 static double hauteur = 300, restants[2];
+static double rotation_signee;
 static int directions[2], arret_pas, arret_bras;
 static bool rpi = true, boites_libres = true;
 static TrameCan reponses[512];
@@ -83,6 +84,7 @@ static void avancer(void) {
             if (restants[i] < .0001) axes[i]->running = axes[i]->move_active = 0;
         }
         if (i == 0) hauteur += directions[i] * pas;
+        else rotation_signee += directions[i] * pas;
     }
     tick += 10;
     ParkingHigh_Process();
@@ -101,6 +103,10 @@ static void etat(uint8_t niveau, uint8_t position, uint8_t bras, uint8_t referen
     uint8_t n, p, b, r;
     ParkingHigh_Read(&n, &p, &b, &r);
     assert(n == niveau && p == position && b == bras && r == reference);
+    /* Sedrick Noiseux : un retour 0 doit annuler le déplacement signé de
+     * l'aller, pas ajouter un second déplacement dans le même sens. */
+    if (position == 0 && reference != 0)
+        assert(rotation_signee > -.001 && rotation_signee < .001);
 }
 static void commande(uint16_t id, uint8_t action, uint8_t cible, uint8_t attendu) {
     unsigned debut = nb_reponses;

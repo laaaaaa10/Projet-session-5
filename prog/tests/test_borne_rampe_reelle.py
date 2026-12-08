@@ -38,6 +38,12 @@ class TestsBorneRampeReelle(unittest.TestCase):
         self.assertFalse(any(i in (0x310, 0x311) for i, _ in self.physique.envoyees))
 
     def test_depot_retrait_complet_sans_confirmations_operateur(self):
+        self._depot_retrait_complet()
+
+    def test_fluctuation_ir_a_l_arrivee_puis_retrait_complet(self):
+        self._depot_retrait_complet(fluctuation=True)
+
+    def _depot_retrait_complet(self, *, fluctuation=False):
         self.confirmer_depot()
         self.b.panneau_operateur()
         textes = [b.text() for b in self.b.operateur.findChildren(QPushButton)]
@@ -64,9 +70,29 @@ class TestsBorneRampeReelle(unittest.TestCase):
         self.attendre(lambda: e.ecran_courant() == 'recuperation')
         e.ecran_recuperation.bouton_confirmer.click()
         self.attendre(lambda: self.phase('ATTENTE_PAIEMENT'))
+        if fluctuation:
+            envoyer = self.physique.envoyer
+            def bloquer_abaissement(ident, data):
+                if ident == 0x100 and data[1] == 4 and self.physique.rotation == 0:
+                    self.physique.bloquer_fin = True
+                envoyer(ident, data)
+            self.physique.envoyer = bloquer_abaissement
         self.b.pont.simuler_badge(CARTE_PAIE)
         self.attendre(lambda: self.b.retrait.gestion._sortie_ouverte, 12000)
         self.physique.rampe(True)
+        if fluctuation:
+            g = self.b.retrait.gestion
+            self.attendre(lambda: g.arrivee_sortie)
+            self.physique.rampe(False)
+            self.attendre(lambda: g.sortie is False)
+            self.assertFalse(g.depart_confirme)
+            self.physique.rampe(True)
+            self.attendre(lambda: g.sortie is True)
+            self.assertEqual(g.derniere_erreur, '')
+            self.assertEqual(self.nb_evenement('CLOTURE'), 0)
+            self.assertEqual(g._cmd.marque, 'sortie')
+            self.physique.bloquer_fin = False
+            self.physique.etat(0x200, g._cmd.sequence, 2)
         self.attendre(lambda: self.phase('ATTENTE_RETRAIT_MANUEL'), 12000)
         self.assertEqual(self.nb_evenement('CLOTURE'), 0)
         self.assertFalse(self.b.retrait.gestion.sortie_operateur)
