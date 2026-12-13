@@ -39,8 +39,12 @@ class SupervisionBancPaiement(SupervisionT13):
                                 "logique": self.modele.etat(p).value,
                                 "presence": {Presence.PRESENT: True, Presence.ABSENT: False}.get(self.modele.presence(p))}
                                for p in range(1, 15)]
-            if any(t["etat"] == "CLOTUREE" and self.modele.etat(t["place"]) == EtatPlace.OCCUPEE
-                   for t in self.facturation.lister_transactions()):
+            # Sedrick Noiseux : une ancienne clôture n'est pas une anomalie
+            # lorsque la place accueille depuis une nouvelle transaction.
+            transactions = self.facturation.lister_transactions() if self.facturation is not None else []
+            actives = {t['place'] for t in transactions if t['etat'] not in ('CLOTUREE', 'ANNULEE')}
+            if any(t["etat"] == "CLOTUREE" and t['place'] not in actives
+                   and self.modele.etat(t["place"]) == EtatPlace.OCCUPEE for t in transactions):
                 etat["anomalies"].append({"code": "MODELE_PLACE_NON_LIBERE", "message":
                     "T04 clôturé ; raccord de libération du modèle de places encore absent."})
         return etat

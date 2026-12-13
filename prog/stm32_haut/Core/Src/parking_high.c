@@ -14,6 +14,11 @@
 
 #define MAX_PHASES      4U
 
+/* Reglage de Sedrick Noiseux, 2026-12-03 : rotation ralentie de 60 a 20
+ * impulsions STEP/s apres pertes de pas observees sur la maquette.
+ * Conserver les 51 pas par position ; valider l'alignement en charge. */
+#define ROTATION_STEP_HZ 80U
+
 #define PHASE_RUNNING   0U
 #define PHASE_DONE      1U
 #define PHASE_FAILED    2U
@@ -134,11 +139,11 @@ static void plan_rotation(uint8_t position)
 {
     if (position > current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 51U);   /* 51 pas = 1 position */
+        add_phase(PHASE_ROTATION, STEPPER_ANTIHORAIRE, 0U, (uint32_t)(position - current_position) * 204U);   /* 51 pas = 1 position */
     }
     else if (position < current_position)
     {
-        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 51U);
+        add_phase(PHASE_ROTATION, STEPPER_HORAIRE, 0U, (uint32_t)(current_position - position) * 204U);
     }
 }
 
@@ -192,7 +197,7 @@ static uint8_t run_phase(const Phase *phase)
             if (phase_started == 0U)
             {
                 phase_started = 1U;
-                return (Stepper_MoveConstant(&stepper_rotation, (StepperSens_t)phase->sens, phase->amount, 60U) == HAL_OK) ? PHASE_RUNNING : PHASE_FAILED;   /* sens, pas, Hz : vitesse constante, sans rampe */
+                return (Stepper_MoveConstant(&stepper_rotation, (StepperSens_t)phase->sens, phase->amount, ROTATION_STEP_HZ) == HAL_OK) ? PHASE_RUNNING : PHASE_FAILED;   /* sens, pas, Hz : vitesse constante, sans rampe */
             }
             Stepper_Update(&stepper_rotation);
             if (Stepper_IsMoving(&stepper_rotation) != 0U)

@@ -65,13 +65,16 @@ class _Commande:
 class GestionRetrait:
     def __init__(self, can, stationnement, facturation, *, demande, securite,
                  journal, table_ir, ordre_sortie, horloge=time.monotonic,
-                 delai_mouvement=30., delai_ir=5., delai_surveillance=1.5, delai_lecture_ir=1.):
+                 delai_mouvement=30., delai_ir=5., delai_surveillance=1.5, delai_lecture_ir=1.,
+                 sortie_operateur=False):
         # Pas de table physique ni de trajet par défaut : le banc les déclare.
         if (set(table_ir) != set(range(1, 15)) or set(table_ir.values()) != set(range(14))
                 or any(type(x) is not int for x in (*table_ir, *table_ir.values()))):
             raise ValueError("Table explicite place 1..14 -> indice IR 0..13 requise")
         if ordre_sortie not in ("rotation_elevation", "elevation_rotation"):
             raise ValueError("Ordre de transport vers la sortie à fournir")
+        if type(sortie_operateur) is not bool:
+            raise TypeError("sortie_operateur doit être un booléen")
         for valeur in (delai_mouvement, delai_ir, delai_surveillance):
             if type(valeur) not in (int, float) or not math.isfinite(valeur) or valeur <= 0:
                 raise ValueError("Délais positifs requis")
@@ -82,6 +85,7 @@ class GestionRetrait:
         self.table_ir, self.ordre_sortie = dict(table_ir), ordre_sortie
         self._place_par_ir = {i: p for p, i in table_ir.items()}
         self.delai_mouvement, self.delai_ir = delai_mouvement, delai_ir
+        self.sortie_operateur = sortie_operateur
         self.delai_surveillance = delai_surveillance
         self.lecture_ir = LectureIR(can, horloge, delai=delai_lecture_ir)
         self._verrou_reception = RLock()
@@ -96,6 +100,8 @@ class GestionRetrait:
         self.id_demande = self.transaction_id = self.place = None
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
+        self._absence_place_observee = self._prise_terminee = False
+        self._absence_sortie_observee = False
         self._limite_place = self._limite_sortie = None
         self.etape, self.derniere_erreur = EtapeRetrait.INACTIF, ""
         self.autoriser_nouvelles(False)
@@ -158,6 +164,8 @@ class GestionRetrait:
         self.id_demande, self.transaction_id, self.place = id_demande, ligne['numero'], ligne['place']
         self.place_liberee = self.arrivee_sortie = self.depart_confirme = False
         self._prise_ouverte = self._sortie_ouverte = False
+        self._absence_place_observee = self._prise_terminee = False
+        self._absence_sortie_observee = False
         self._limite_place = self._limite_sortie = None
         self._niveau = self._angle = self._bras = None
         self.derniere_erreur = ""
@@ -403,10 +411,14 @@ class GestionRetrait:
                 self._bras = d[2]
             self._cmd = None
             if c.marque == 'place':
+                self._prise_terminee = True
                 self.etape = EtapeRetrait.ATTENTE_PLACE
                 self._limite_place = recu_a + self.delai_ir
-            elif c.marque == 'sortie':
+            elif c.marque == 'sortie' and not self.sortie_operateur:
                 self._limite_sortie = recu_a + self.delai_ir
+            # Adaptation et intégration : Sedrick Noiseux. Une confirmation
+            # humaine peut attendre le retour réel (> 30 s). Aucun délai IR
+            # ne la remplace ; mouvements, place et surveillance restent bornés.
             self._enregistrer()
         else:
             self._defaut("Résultat moteur invalide")
@@ -454,7 +466,13 @@ class GestionRetrait:
                     if not present and changement:
                         if not self._prise_ouverte:
                             raise ValueError("Disparition du véhicule avant la prise")
-                        self.place_liberee = True
+                        # Adaptation et intégration : Sedrick Noiseux.
+                        # Pendant le soulèvement et la rétraction, la voiture
+                        # peut recouper le faisceau. Cette absence est encore
+                        # une observation, pas la validation de la prise.
+                        self._absence_place_observee = True
+                    elif present:
+                        self._absence_place_observee = False
                 elif capteur == 'sortie':
                     if present and not self._sortie_ouverte:
                         raise ValueError("Obstacle sur la rampe avant restitution")
@@ -463,8 +481,13 @@ class GestionRetrait:
                     if changement and self._sortie_ouverte:
                         if present:
                             self.arrivee_sortie = True
+                            self._absence_sortie_observee = False
                         elif self.arrivee_sortie:
-                            self.depart_confirme = True
+                            # Sedrick Noiseux : pendant la dépose sur la rampe,
+                            # présent/absent/présent ne prouve pas un départ.
+                            # Ne confirmer qu'après le retour mécanique, avec
+                            # une absence encore actuelle après tout le lot CAN.
+                            self._absence_sortie_observee = True
             self._compteurs[groupe] = compteur
             self.lecture_ir.accepter(ident, ordre, recu_a)
             if self._en_progression:
@@ -485,13 +508,30 @@ class GestionRetrait:
         if not self._en_progression or self._cmd is not None:
             return
         if self.etape == EtapeRetrait.ATTENTE_PLACE and not self.place_liberee:
-            return
+            p = self._places.get(self.place)
+            # Valider après traitement de tout le lot CAN : un retour de
+            # présence dans le même lot doit encore empêcher le transport.
+            if (not self._prise_terminee or self._bras != 1
+                    or not self._absence_place_observee or p is None
+                    or p[0] is not False
+                    or not 0 <= self.horloge() - p[1] <= self.delai_surveillance):
+                return
+            self.place_liberee = True
+            self._limite_place = None
+            if not self._enregistrer():
+                return
         probleme = self._controle_securite()
         if probleme or self.arbitre.bloque:
             self._defaut(probleme or self.arbitre.raison)
             return
         if not self._commandes:
             self.etape = EtapeRetrait.ATTENTE_MANUEL if self.arrivee_sortie else EtapeRetrait.ATTENTE_SORTIE
+            if (self.arrivee_sortie and self._absence_sortie_observee
+                    and self.sortie is False
+                    and self._sortie_observee_a is not None
+                    and 0 <= self.horloge() - self._sortie_observee_a <= self.delai_surveillance
+                    and (self._niveau, self._angle, self._bras) == (0, 0, 1)):
+                self.depart_confirme = True
             if self.arrivee_sortie and self.depart_confirme:
                 self._cloturer()
             else:
@@ -555,6 +595,9 @@ class GestionRetrait:
         try:
             details = json.dumps({"place_liberee": self.place_liberee, "arrivee_sortie": self.arrivee_sortie,
                                   "depart_confirme": self.depart_confirme, "erreur": self.derniere_erreur,
+                                  "absence_place_observee": self._absence_place_observee,
+                                  "prise_terminee": self._prise_terminee,
+                                  "absence_sortie_observee": self._absence_sortie_observee,
                                   "sequence": None if self._cmd is None else self._cmd.sequence})
             with self.db:
                 self.db.execute("UPDATE retraits SET etape=?, details=? WHERE id=?",

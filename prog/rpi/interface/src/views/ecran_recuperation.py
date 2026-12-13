@@ -66,3 +66,9 @@ class EcranRecuperation(EcranBase):
         """Progression de la récupération (T12)."""
         self.bouton_confirmer.hide()
         self.texte.setText(message)
+
+    def afficher_arret(self, message):
+        """Intégration Sedrick Noiseux : un retrait arrêté n'annonce plus son arrivée."""
+        self.embleme.afficher("echec", "echec")
+        self.titre.setText("Retrait interrompu")
+        self.afficher_etat(message)

@@ -14,6 +14,8 @@
 #include "main.h"
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
 #include "t06_ir.h"
+#elif (ESA_NOEUD == ESA_NOEUD_HAUT)
+#include "t06_rampe.h"
 #endif
 
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
@@ -75,6 +77,8 @@ void Noeud_Tache(uint32_t maintenant_ms)
         T07_TraiterTrame(trame.id, trame.dlc, trame.data);
 #if (ESA_NOEUD == ESA_NOEUD_BAS)
         T06_TraiterTrame(trame.id, trame.dlc, trame.data);   /* IR_LECTURE_CMD 0x302, SYNCHRO_CMD 0x080 */
+#elif (ESA_NOEUD == ESA_NOEUD_HAUT)
+        T06R_TraiterTrame(trame.id, trame.dlc, trame.data);  /* rampe : 0x302 [2 ou FF], 0x080 */
 #endif
 
         if (s_observateur != NULL)

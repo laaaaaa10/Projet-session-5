@@ -298,7 +298,7 @@ class ControleurInterface(QObject):
                 "CLOTURE_EN_COURS": "Départ détecté. Clôture de la transaction…",
             }
             if arret:
-                ecran.afficher_etat("Retrait arrêté. Contactez le personnel.\n" + vue.message)
+                ecran.afficher_arret("Retrait arrêté. Contactez le personnel.\n" + vue.message)
             else:
                 ecran.afficher_etat(messages.get(phase, "Récupération du véhicule en cours…"))
 

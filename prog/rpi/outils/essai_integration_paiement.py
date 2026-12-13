@@ -45,8 +45,12 @@ def nouveau_dossier(chemin=None):
 
 class BancEcran:
     """Assemblage de test isolé. Les substitutions n'existent que dans ce processus."""
-    def __init__(self, dossier, *, rfid_reel=False, options_lecteur=None, afficher=print):
+    def __init__(self, dossier, *, rfid_reel=False, options_lecteur=None, afficher=print,
+                 dossier_donnees=None):
         self.dossier, self.rfid_reel = Path(dossier), rfid_reel
+        # Adaptation et intégration : Sedrick Noiseux. Le banc garde ses données
+        # neuves ; la borne peut fournir un stockage durable distinct des traces.
+        self.dossier_donnees = Path(dossier_donnees) if dossier_donnees is not None else self.dossier
         self.afficher = afficher
         self.file, self.evenements, self.erreurs = SimpleQueue(), [], []
         self.numero, self.retrait, self.t04 = None, None, None
@@ -84,7 +88,7 @@ class BancEcran:
         fabrique = (lambda: LecteurRFID(**options)) if rfid_reel else None
         try:
             # Services normal : vrais numéros T04, pas ServicesSimules et ses numéros fictifs.
-            self.services = Services(simulation=True, dossier_donnees=self.dossier,
+            self.services = Services(simulation=True, dossier_donnees=self.dossier_donnees,
                                      options_lecteur=options, fabrique_lecteur=fabrique)
             self.ecran = EcranTactile(self.services)
             self.pont = self.services.pont_t02

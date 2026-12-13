@@ -8,6 +8,7 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import signal
@@ -20,10 +21,11 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QApplication, QPushButton, QWidget, QVBoxLayout, QLabel
+from PyQt6.QtWidgets import QApplication, QPushButton, QWidget, QGridLayout, QLabel, QFrame
 from application.can_peripheriques import CanBancMixte, PortPeripheriques, SuiviT07
 from application.entree_interverrouillee import BarriereInterverrouillee, EntreeInterverrouillee
 from application.observations_peripheriques import ObservationsIR, TemoinsPlaces, TABLE_IR_VALIDEE
+from application.persistance_borne import JournalEntrees
 from application.raccordement_service_t13 import _ServiceNotifie
 from application.service_peripheriques import AdaptateurPeripheriques, ArbitreEntree, ReservationsEntree
 from communications.can_bus import ServiceCAN
@@ -49,6 +51,8 @@ class _FiltreTouches(QObject):
         self.banc = banc
 
     def eventFilter(self, objet, evenement):
+        if objet is self.banc.ecran and evenement.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.banc._positionner_operateur()
         if evenement.type() == QEvent.Type.KeyPress:
             interdit = (Qt.Key.Key_F2, Qt.Key.Key_F3, Qt.Key.Key_F4)
             if self.banc.rampe_reelle:
@@ -74,7 +78,13 @@ class _SecuriteRetrait:
 class BancPeripheriques(BancEcran):
     def __init__(self, dossier, *, configuration, port=None, places_reelles=True,
                  rampe_reelle=False, barriere_reelle=True, radar_reel=True,
-                 options_radar=None, fabrique_barriere=None, duree_mouvement=0.6, **options):
+                 options_radar=None, fabrique_barriere=None, duree_mouvement=0.6,
+                 dossier_donnees=None, interface_client=False, **options):
+        # Adaptation et intégration : Sedrick Noiseux — version durable, 2026-12-03.
+        self.persistant = dossier_donnees is not None
+        self.interface_client = interface_client
+        self.journal_entrees = JournalEntrees(dossier_donnees) if self.persistant else None
+        self.incidents_reprise = []
         self.configuration = configuration
         self.admission = RLock()
         self.places_reelles, self.rampe_reelle = places_reelles, rampe_reelle
@@ -106,7 +116,7 @@ class BancPeripheriques(BancEcran):
                 ('interface.src.hardware.services.creer_gestion_depot', self._creer_depot),
                 ('interface.src.hardware.services.creer_sequence_entree', self._creer_entree)):
                 self._extensions.enter_context(patch(chemin, fabrique))
-            super().__init__(dossier, **options)
+            super().__init__(dossier, dossier_donnees=dossier_donnees, **options)
             self.patches.enter_context(patch('application.integration_t13.creer_module_t13', self._creer_supervision))
             self.patches.enter_context(patch('exemples.simulateur_ascenseur.SimulateurAscenseur', self._creer_simulateur))
             if radar_reel:
@@ -120,16 +130,25 @@ class BancPeripheriques(BancEcran):
             self.filtre = _FiltreTouches(self)
             QApplication.instance().installEventFilter(self.filtre)
             self.ecran.evenements.etat_service(False, 'HORS_SERVICE')
-            self.raccourci_operateur = QShortcut(QKeySequence('F12'), self.ecran, activated=self.panneau_operateur)
             self.operateur = None
+            if not self.interface_client:
+                self.raccourci_operateur = QShortcut(QKeySequence('F12'), self.ecran, activated=self.panneau_operateur)
+                self.bouton_operateur = QPushButton('Opérateur / simulation', self.ecran)
+                self.bouton_operateur.setStyleSheet('font-size: 14px; padding: 4px;')
+                self.bouton_operateur.clicked.connect(self.panneau_operateur)
+                self._positionner_operateur()
         except BaseException:
             if hasattr(self, 'patches'):
                 self.patches.close()
             self._extensions.close()
             self.port.arreter()
+            if self.journal_entrees is not None:
+                self.journal_entrees.fermer()
             raise
 
     def tracer(self, evenement):
+        if self.journal_entrees is not None:
+            self.journal_entrees.noter(evenement)
         self.traces.put(evenement)
 
     def _creer_can(self, *, interface, channel):
@@ -203,12 +222,18 @@ class BancPeripheriques(BancEcran):
     def _creer_supervision(self, comptes):
         transport = TransportMQTT(self.configuration, 'pi')
         self.supervision = SupervisionPeripheriques(comptes, transport, periode=0.5,
-            profil=self.profil, diagnostic=self.diagnostic)
+            profil=self.profil, diagnostic=self.diagnostic, persistant=self.persistant)
         transport.demarrer()
         return self.supervision
 
     def _creer_retrait(self, t04, *, dossier, can, stationnement, depot, t13):
         self.t04 = t04
+        if self.journal_entrees is not None:
+            self.incidents_reprise = self.journal_entrees.restaurer(stationnement, t04.lister_transactions())
+            # Les présences de simulation restent explicitement fictives. Les IR
+            # physiques, eux, devront produire des observations fraîches.
+            self.simulateur.moteur.places = {
+                p: stationnement.etat(p).value != 'libre' for p in range(1, 15)}
         if self.simulateur is None or self.simulateur.bus is None:
             raise RuntimeError('Simulateur mécanique absent')
         demande = GestionDemandeRetrait(t04, Path(dossier) / 'demandes.sqlite3')
@@ -219,17 +244,23 @@ class BancPeripheriques(BancEcran):
         self.retrait = RetraitPeripheriques(gestion, t04=t04, dossier=dossier,
             simulateur=self.simulateur, supervision=t13, commandes=self.commandes,
             entree=self.services.entree, rampe_reelle=self.rampe_reelle, publier=self.file.put,
-            admission=self.admission, reservations=self.services.reservation)
+            admission=self.admission, reservations=self.services.reservation,
+            dossier_journal=self.dossier)
         t13.facturation, t13.modele = t04, stationnement
         adaptateur = AdaptateurPeripheriques(retrait=self.retrait, depot=depot,
             reservations=self.services.reservation, securite=self.simulateur.service,
             simulation=True, entree=self.services.entree, capteurs=self.capteurs)
+        if self.incidents_reprise:
+            adaptateur._erreur = 'Redémarrage : ' + '; '.join(self.incidents_reprise)
         c = self.configuration
         self.service = _ServiceNotifie(adaptateur, Path(dossier) / 'service.sqlite3',
             cible=f'{c.hote}:{c.port}/{c.prefixe}/peripheriques-sans-moteurs',
             notifier_etat=self.ecran.evenements.etat_service)
         t13.service = self.service
         self.retrait.etat_service = lambda: self.service.etat
+        if self.journal_entrees is not None:
+            t04.paiements.comptes.lister_comptes()
+            self.journal_entrees.initialisation_terminee()
         return self.retrait
 
     def _franchissement_simule(self, numero, place):
@@ -270,7 +301,8 @@ class BancPeripheriques(BancEcran):
             'IR_rampe': self.capteurs.presence_rampe(),
             'ADC': self.services.luminosite.derniere_mesure,
             'luminosite_disponible': self.services.luminosite.est_disponible(),
-            'T07': self.suivi_t07.diagnostic()}
+            'T07': self.suivi_t07.diagnostic(), 'donnees_persistantes': self.persistant,
+            'reprise': self.incidents_reprise}
 
     def _lire_evenements(self):
         if not hasattr(self, 'services'):
@@ -295,24 +327,25 @@ class BancPeripheriques(BancEcran):
             self.tracer(e)
             if e['type'] == 'FERMER':
                 self.ecran.close()
-            if e.get('phase') == 'ATTENTE_ABSENCE_PLACE' and self.places_reelles:
+            if e.get('phase') == 'ATTENTE_ABSENCE_PLACE' and self.places_reelles and not getattr(self, 'moteurs_reels', False):
                 self.afficher(f'ÉTAPE : retirer manuellement la voiture de la place {self.retrait.gestion.place} (30 s).')
             if e.get('phase') == 'ATTENTE_PRESENCE_SORTIE' and self.rampe_reelle:
                 self.afficher('ÉTAPE : placer la voiture devant l’IR de rampe, puis la retirer après sa détection.')
-            if e.get('phase') == 'ATTENTE_RETRAIT_MANUEL' and not self.rampe_reelle:
+            if e.get('phase') == 'ATTENTE_RETRAIT_MANUEL' and not self.rampe_reelle and not getattr(self, 'moteurs_reels', False):
                 self.afficher('IR RAMPE SIMULÉ : saisir sortie + Entrée pour confirmer le départ simulé.')
         if self._started:
             depot = self.services.depot
             radar = self.services.radar
-            signature = (depot.etape, depot.depot_confirme, radar.est_disponible(),
+            signature = (depot.etape, depot.depot_confirme, depot.derniere_erreur, radar.est_disponible(),
                          radar.derniere_erreur, self.ecran.controleur.veille.en_veille)
             if signature != self._signature:
                 self._signature = signature
                 self.tracer({'type': 'SUIVI', 'T11': depot.etape.value,
                              'depot_confirme': depot.depot_confirme, 'place': depot.place,
+                             'erreur_t11': depot.derniere_erreur,
                              'radar_disponible': radar.est_disponible(), 'radar_erreur': radar.derniere_erreur,
                              'veille': self.ecran.controleur.veille.en_veille})
-                if depot.etape.value == 'dépôt' and self.places_reelles:
+                if depot.etape.value == 'dépôt' and self.places_reelles and not getattr(self, 'moteurs_reels', False):
                     self.afficher(f'ÉTAPE : placer manuellement la voiture dans la place {depot.place} (30 s).')
         while True:
             try:
@@ -323,15 +356,17 @@ class BancPeripheriques(BancEcran):
             if self._journal is not None:
                 self._journal.write(ligne + '\n')
                 self._journal.flush()
-            if e['type'] != 'CAN_PERIPHERIQUE' or e.get('ident') not in (0x302, 0x340):
+            if e['type'] != 'CAN_MOTEURS_RECU' and (e['type'] != 'CAN_PERIPHERIQUE' or e.get('ident') not in (0x302, 0x340)):
                 self.afficher(ligne)
 
     def demarrer(self, *, afficher_fenetre=True, plein_ecran=True):
-        self.afficher('BANC INTÉGRÉ : écran T01 et vrais T02/T03/T04/T05/T11/T12/T13, données de test.')
+        self.afficher('BORNE SANS MOTEURS : données conservées sur le Pi.' if self.persistant else
+                      'BANC INTÉGRÉ : écran T01 et vrais T02/T03/T04/T05/T11/T12/T13, données de test.')
         self.afficher('MOTEURS T08/T09/T10 ET SÉCURITÉ MÉCANIQUE SIMULÉS. Aucune commande moteur sur can0.')
         self.afficher('PÉRIPHÉRIQUES : ' + json.dumps(self.profil, ensure_ascii=False))
         self.afficher('T07 : au plus une consigne DEL/éclairage toutes les 100 ms ; aucun rejeu après erreur CAN.')
-        self.afficher('Barrière : seule action mécanique réelle ; positions estimées, sans capteur de fin de course.')
+        self.afficher('Barrière : seule action mécanique réelle ; positions estimées, sans capteur de fin de course.'
+                      if self.barriere_reelle else 'Barrière explicitement simulée.')
         self.afficher('1. Terminal : fermer-barriere. Vérifier visuellement la fermeture. PC : Remettre en service.')
         if not self.rampe_reelle:
             self.afficher('2. Terminal : entree (présence IR SIMULÉE). Écran : Déposer, badge, place, confirmer, billet reçu.')
@@ -340,7 +375,7 @@ class BancPeripheriques(BancEcran):
             self.afficher('2. Présenter le véhicule à l’IR, puis écran : Déposer, badge, place, confirmer, billet reçu.')
         self.afficher('4. Récupérer : scanner le billet, confirmer, payer. Suivre les indications de déplacement manuel.')
         self.afficher('Commandes : fermer-barriere | entree | avance | sortie | couper | reconnecter | intervention | fin')
-        self.afficher(f'Comptes et journaux isolés : {self.dossier}')
+        self.afficher(f'Comptes et transactions : {self.dossier_donnees} ; traces : {self.dossier}')
         if afficher_fenetre:
             self.ecran.demarrer(plein_ecran=plein_ecran)
             if not self.rfid_reel:
@@ -349,25 +384,47 @@ class BancPeripheriques(BancEcran):
         self.services.demarrer()
 
     def panneau_operateur(self):
+        if self.interface_client:
+            return
         if self.operateur is None:
-            self.operateur = QWidget()
+            # Sedrick Noiseux : panneau dans la fenêtre principale, accessible au
+            # tactile même en plein écran (ne passe plus derrière l'application).
+            self.operateur = QFrame(self.ecran)
             self.operateur.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
-            self.operateur.setWindowTitle('Banc ESA — opérateur, moteurs simulés')
-            disposition = QVBoxLayout(self.operateur)
-            disposition.addWidget(QLabel('Initialiser la barrière à l’arrêt, puis remettre en service depuis le PC.'))
-            actions = [('Fermer la barrière — initialisation manuelle', 'fermer-barriere')]
+            self.operateur.setStyleSheet('QFrame { background-color: #101b27; border: 1px solid #526078; } '
+                'QPushButton { font-size: 15px; min-height: 42px; padding: 6px; } '
+                'QLabel { font-size: 15px; border: none; }')
+            disposition = QGridLayout(self.operateur)
+            disposition.addWidget(QLabel('Moteurs et IR de rampe simulés'), 0, 0, 1, 2)
+            masquer = QPushButton('Retour à la borne')
+            masquer.clicked.connect(self.operateur.hide)
+            disposition.addWidget(masquer, 0, 2)
+            actions = [('Fermer la barrière', 'fermer-barriere')]
             if not self.rampe_reelle:
-                actions += [('SIMULER présence à l’entrée', 'entree'),
-                            ('SIMULER franchissement après ouverture', 'avance'),
-                            ('SIMULER départ du véhicule restitué', 'sortie')]
-            actions += [('Intervention — sécurité des moteurs SIMULÉE', 'intervention'),
-                        ('Fermer le banc', 'fin')]
-            for texte, action in actions:
+                actions += [('SIMULER entrée', 'entree'), ('SIMULER franchissement', 'avance'),
+                            ('SIMULER départ', 'sortie')]
+            actions += [('Intervention simulée', 'intervention'), ('Quitter', 'fin')]
+            for index, (texte, action) in enumerate(actions):
                 bouton = QPushButton(texte)
-                bouton.clicked.connect(lambda _, a=action: self.injecter(a))
-                disposition.addWidget(bouton)
+                bouton.clicked.connect(lambda _, a=action: self._action_operateur(a))
+                disposition.addWidget(bouton, 1 + index // 3, index % 3)
+        self._positionner_operateur()
         self.operateur.show()
         self.operateur.raise_()
+
+    def _action_operateur(self, action):
+        self.injecter(action)
+        self.operateur.hide()
+
+    def _positionner_operateur(self):
+        if hasattr(self, 'bouton_operateur'):
+            self.bouton_operateur.setGeometry(max(0, (self.ecran.width() - 200) // 2), 12, 200, 42)
+            self.bouton_operateur.raise_()
+        if getattr(self, 'operateur', None) is not None:
+            largeur = min(850, self.ecran.width() - 24)
+            hauteur = self.operateur.sizeHint().height()
+            self.operateur.setGeometry((self.ecran.width() - largeur) // 2,
+                max(70, (self.ecran.height() - hauteur) // 2), largeur, hauteur)
 
     def nettoyer(self):
         try:
@@ -381,10 +438,13 @@ class BancPeripheriques(BancEcran):
             if self._journal is not None:
                 self._journal.close()
                 self._journal = None
+            if self.journal_entrees is not None:
+                self.journal_entrees.fermer()
+                self.journal_entrees = None
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, moteurs_reels=False):
+    parser = argparse.ArgumentParser(description='Borne avec moteurs CAN réels ; rampe opérateur ou --rampe reelle.' if moteurs_reels else __doc__)
     parser.add_argument('--rampe', choices=('simulee', 'reelle'), default='simulee')
     parser.add_argument('--radar', choices=('reel', 'desactive'), default='reel')
     parser.add_argument('--rfid-simule', action='store_true')
@@ -392,8 +452,22 @@ def main(argv=None):
     parser.add_argument('--barriere-simulee', action='store_true')
     parser.add_argument('--fenetre', action='store_true')
     parser.add_argument('--operateur', action='store_true', help='ouvrir le panneau de banc (aussi F12)')
+    parser.add_argument('--interface-client', action='store_true',
+                        help='écran final sans menu opérateur ni bouton d’arrêt superposé')
     parser.add_argument('--dossier', type=Path)
+    parser.add_argument('--persistant', action='store_true', help='conserver les données entre démarrages')
+    parser.add_argument('--donnees', type=Path, help='stockage durable (avec --persistant)')
     args, autres = parser.parse_known_args(argv)
+    if args.interface_client and (not moteurs_reels or args.rampe != 'reelle' or not args.persistant):
+        parser.error('--interface-client exige moteurs réels, --rampe reelle et --persistant')
+    if args.interface_client and args.operateur:
+        parser.error('Le panneau Opérateur est absent de l’interface client')
+    if moteurs_reels and (args.places_simulees or args.barriere_simulee or args.rfid_simule):
+        parser.error('Profil moteurs : places, barrière et RFID réels requis')
+    if args.donnees and not args.persistant:
+        parser.error('--donnees exige --persistant')
+    donnees = (args.donnees or Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share')))
+               / 'esa/borne-sans-moteurs') if args.persistant else None
     lecteur = vars(lire_arguments(autres))
     try:
         configuration = ConfigurationMQTT.depuis_environnement()
@@ -401,15 +475,21 @@ def main(argv=None):
     except (ValueError, OSError) as e:
         parser.error(str(e))
     app = QApplication.instance() or QApplication([sys.argv[0]])
-    banc = BancPeripheriques(dossier, configuration=configuration,
+    classe = BancPeripheriques
+    if moteurs_reels:
+        from outils.borne_moteurs import BorneMoteurs
+        classe = BorneMoteurs
+    banc = classe(dossier, configuration=configuration, dossier_donnees=donnees,
         rfid_reel=not args.rfid_simule, options_lecteur=lecteur,
+        interface_client=args.interface_client,
         places_reelles=not args.places_simulees, rampe_reelle=args.rampe == 'reelle',
         barriere_reelle=not args.barriere_simulee, radar_reel=args.radar == 'reel',
         afficher=lambda t: print(t, flush=True))
     def terminal():
         for ligne in sys.stdin:
             banc.injecter(ligne)
-    Thread(target=terminal, daemon=True, name='injections-peripheriques').start()
+    if not args.interface_client:
+        Thread(target=terminal, daemon=True, name='injections-peripheriques').start()
     precedents = {s: signal.signal(s, lambda *_: banc.ecran.close())
                   for s in (signal.SIGINT, signal.SIGTERM)}
     try:

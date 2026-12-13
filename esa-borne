@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Adaptation et intégration : Sedrick Noiseux — profil durable sans moteurs.
+set -euo pipefail
+ESA_RACINE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+exec "${ESA_PYTHON:-$HOME/.venvs/esa-t13/bin/python}" -B \
+    "$ESA_RACINE/prog/rpi/outils/lancer_borne.py" --persistant "$@"
