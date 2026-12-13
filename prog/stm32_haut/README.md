@@ -97,7 +97,7 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 | Élément | Signal | Broche STM32 | Connecteur PCB-12 | Côté carte |
 |---|---|---|---|---|
 | Rotation | STEP | PA2 (TIM5 CH3) | P11 pin 2 | PCB-01 J3 pin 1 |
-| Rotation | DIR | PB7 | P9 pin 2 | PCB-01 J3 pin 2 |
+| Rotation | DIR | PD2 | raccordement direct à PD2 de la Discovery | entrée DIR de la drive de rotation |
 | Hauteur | STEP | PB0 (TIM3 CH3) | P11 pin 4 | PCB-01 J3 pin 1 |
 | Hauteur | DIR | PC4 | P11 pin 1 | PCB-01 J3 pin 2 |
 | Bras DC | IN1 (PWM) | PD12 (TIM4 CH1) | P13 pin 2 | L298N IN1 |
@@ -116,7 +116,9 @@ Branché par `Noeud_DefinirObservateur` de William : ses fichiers ne changent pa
 |---|---|---|---|
 | 0 | PB14 | PC8 | inutilisé ; signalé en panne sur l'ancienne carte de banc |
 | 1 | PB0 (TIM3 CH3) | PC4 | hauteur : P11 pin 4 / pin 1 |
-| 2 | PA2 (TIM5 CH3) | PB7 | rotation : STEP sur P11 pin 2, DIR sur P9 pin 2, en direct |
+| 2 | PA2 (TIM5 CH3) | PD2 | rotation : STEP sur P11 pin 2, DIR en direct sur PD2 |
+
+- Sedrick Noiseux, 8 décembre 2026 : déplacement du DIR de rotation de PB7 vers PD2, déjà configurée `DIR_ROTATION` dans `main.h` et CubeMX. Couper les alimentations avant de déplacer uniquement ce fil ; PB7 ne doit plus être reliée au DIR. STEP PA2, hauteur PB0/PC4, vitesse et nombre de pas sont conservés. Recompiler et reflasher le STM32 Haut ; aucune mise à jour du Pi pour ce changement de broche. Ce changement ne prouve pas que PB7 était défectueuse. Après le précédent essai dans le même sens, réaligner mécaniquement le plateau vide sur le repère 0, hors tension, avant redémarrage et référencement.
 
 - P11 (PMOD UART) : pin 1 = PC4, pin 2 = PA2, pin 3 = PA3, pin 4 = PB0. Les jeux 1 et 2 sont configurés par le .c (rien à faire dans CubeMX). Sur une ancienne carte de banc, PB1, PD2, PB14, PC8 et PB5 avaient été signalées défectueuses : ce constat ne vaut pas pour toutes les cartes. PB1 fonctionne pour la rampe sur le Haut utilisé et testé par Sedrick. Autres broches libres : P9 = PC11 / PA15 (pins 3 et 4), P13 pin 4 = PD14, à changer avec `SET2_DIR_PORT` et `SET2_DIR_PIN` en haut de stepper_motor.c.
 - Nombre de pas exact : chaque impulsion de STEP est comptée en interruption (fin d'impulsion, TIM3 = hauteur, TIM5 = rotation) et le moteur s'arrête pile au bon nombre, quelle que soit la vitesse de la boucle. `TIM3_IRQHandler`, `TIM5_IRQHandler` et `TIM8_BRK_TIM12_IRQHandler` sont dans stepper_motor.c : ne pas activer ces interruptions dans CubeMX (doublon à la compilation). Secours : si l'interruption ne venait jamais, le mouvement s'arrête au temps prévu + 1 s.

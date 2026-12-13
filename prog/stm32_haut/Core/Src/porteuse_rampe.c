@@ -46,7 +46,7 @@ bool PorteuseRampe_Init(void)
     if (HAL_TIMEx_ConfigBreakDeadTime(&s_tim, &protection) != HAL_OK) return false;
 
     /* Execute apres MX_TIM3_Init : remplace son AF2 sur PB1 uniquement.
-     * PB0 (STEP elevation) et PB7 (DIR rotation) restent inchanges. */
+     * PB0 (STEP elevation) et PD2 (DIR rotation) restent inchanges. */
     gpio.Pin = GPIO_PIN_1;
     gpio.Mode = GPIO_MODE_AF_PP;
     gpio.Pull = GPIO_NOPULL;
